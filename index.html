@@ -75,7 +75,7 @@ th:first-child { text-align:left; }
 <body>
 <main>
   <header>
-    <div class="identity"><span class="version">v0.2</span><h1>Industrialist Heat Exchanger</h1></div>
+    <div class="identity"><span class="version">v0.3</span><h1>Industrialist Heat Exchanger</h1></div>
     <section class="output-summary" aria-labelledby="results-title">
       <h2 id="results-title">Steady-state outlet temperatures</h2>
       <div class="outputs" aria-live="polite">
@@ -98,9 +98,10 @@ th:first-child { text-align:left; }
         <div class="row">
           <div>
             <label>Fluid<select id="fluid-a" aria-label="Hot fluid"></select></label>
-            <label class="custom" id="custom-a" hidden>Custom fluid name<input id="name-a" type="text"></label>
+            <label class="custom" id="custom-a" hidden>Custom heat capacity c<input id="c-a" aria-label="Hot custom heat capacity" type="number" step="any" min="0" value="1"></label>
+            <small id="info-a" class="muted"></small>
           </div>
-          <label>Inlet temperature (°C)<input id="ta" aria-label="Hot inlet temperature (°C)" type="number" step="any" value="318.47"></label>
+          <label>Inlet temperature (°C)<input id="ta" aria-label="Hot inlet temperature (°C)" type="number" step="any" value="150"></label>
           <div class="flow">
             <label for="qa">Flow (L/s)</label>
             <div class="flow-control">
@@ -115,7 +116,8 @@ th:first-child { text-align:left; }
         <div class="row">
           <div>
             <label>Fluid<select id="fluid-b" aria-label="Cold fluid"></select></label>
-            <label class="custom" id="custom-b" hidden>Custom fluid name<input id="name-b" type="text"></label>
+            <label class="custom" id="custom-b" hidden>Custom heat capacity c<input id="c-b" aria-label="Cold custom heat capacity" type="number" step="any" min="0" value="1"></label>
+            <small id="info-b" class="muted"></small>
           </div>
           <label>Inlet temperature (°C)<input id="tb" aria-label="Cold inlet temperature (°C)" type="number" step="any" value="18"></label>
           <div class="flow">
@@ -129,16 +131,16 @@ th:first-child { text-align:left; }
       </fieldset>
       <p id="result-message" class="status muted" aria-live="polite" hidden></p>
       <details id="calibration">
-        <summary>Measured calibration</summary>
-        <p class="muted">Set the inputs above to your measured run, then enter the two measured outlet temperatures.</p>
+        <summary>Check against a measured run</summary>
+        <p class="muted">Set the inputs above to your run, then enter the two outlet temperatures shown on the sign (left = hot stream, right = cold stream).</p>
         <form id="fit-form">
           <div class="fit-inputs">
             <label>Measured hot outlet (°C)<input id="oa" type="number" step="any" required></label>
             <label>Measured cold outlet (°C)<input id="ob" type="number" step="any" required></label>
           </div>
           <div class="actions">
-            <button type="submit">Apply measured fit</button>
-            <button id="reset" type="button" class="secondary">Reset calibration</button>
+            <button type="submit">Compare</button>
+            <button id="use-c" type="button" class="secondary" hidden>Use fitted c</button>
           </div>
           <p id="fit-error" class="error" role="alert" hidden></p>
         </form>
@@ -151,6 +153,18 @@ th:first-child { text-align:left; }
           </table>
         </div>
       </details>
+      <details>
+        <summary>Model</summary>
+        <p class="muted">Counterflow heat exchanger. With C = flow × c for each stream, C<sub>min</sub>/C<sub>max</sub> = r and N = U / C<sub>min</sub>:</p>
+        <p><code>E = (1 − e<sup>−N(1−r)</sup>) / (1 − r·e<sup>−N(1−r)</sup>)</code><br>
+        <code>Q = E · C<sub>min</sub> · (T<sub>hot,in</sub> − T<sub>cold,in</sub>)</code><br>
+        <code>T<sub>hot,out</sub> = T<sub>hot,in</sub> − Q / C<sub>hot</sub></code> · <code>T<sub>cold,out</sub> = T<sub>cold,in</sub> + Q / C<sub>cold</sub></code></p>
+        <p class="muted">U = 17.54. Heat capacities are relative to water = 4.18, fitted to 20 measured runs (all within 1 °C of the game's whole-degree display).</p>
+        <table>
+          <thead><tr><th scope="col">Fluid</th><th scope="col">c</th><th scope="col">Max flow (L/s)</th></tr></thead>
+          <tbody id="fluid-table"></tbody>
+        </table>
+      </details>
     </section>
   </div>
 </main>
@@ -159,67 +173,59 @@ th:first-child { text-align:left; }
 
 const byId = id => document.getElementById(id);
 const inletIds = ["ta", "qa", "tb", "qb"];
+const U = 17.54;
+// c relative to water = 4.18; max = heat exchanger inlet flow limit (L/s).
 const fluids = {
-  water: "Water",
-  "press-nitrogen": "Pressurized nitrogen",
-  "nitrogen": "Nitrogen gas",
-  "press-helium": "Pressurized helium",
-  helium: "Helium gas",
-  "press-hydrogen": "Pressurized hydrogen",
-  hydrogen: "Hydrogen gas",
-  custom: "Custom fluid"
+  water: { name: "Water", c: 4.18, max: 21.53 },
+  "distilled-water": { name: "Distilled water", c: 3.88, max: 21.53 },
+  "press-nitrogen": { name: "Pressurized nitrogen", c: 1.007, max: 86.54 },
+  "press-hydrogen": { name: "Pressurized hydrogen", c: 0.982, max: 88.09 },
+  "press-helium": { name: "Pressurized helium", c: 0.713, max: 121.32 },
+  nitrogen: { name: "Nitrogen gas", c: 0.100, max: 120 },
+  hydrogen: { name: "Hydrogen gas", c: 0.098, max: 120 },
+  helium: { name: "Helium gas", c: 0.071, max: 120 },
+  custom: { name: "Custom fluid", c: null, max: 120 }
 };
-const referenceKey = JSON.stringify(["press-nitrogen", "water"]);
-const reference = {
-  inlets: { ta: 318.47, qa: 86.54, tb: 18, qb: 21.53 },
-  measured: { hot: 268.34, cold: 68.04 },
-  fit: { p: 15.74, r: 4.02674 }
-};
-const calibrations = new Map();
+let fittedCustom = null;
 
-function currentPair() {
-  const ids = ["a", "b"].map(side => {
-    const fluid = byId("fluid-" + side).value;
-    if (fluid !== "custom") return fluid;
-    const name = byId("name-" + side).value.trim().toLowerCase();
-    return name ? "custom:" + name : null;
-  });
-  return ids.includes(null) ? null : JSON.stringify(ids);
-}
-
-function currentCalibration() {
-  const key = currentPair();
-  return calibrations.get(key) ?? (key === referenceKey ? reference : undefined);
+function heatCapacity(side) {
+  const fluid = byId("fluid-" + side).value;
+  return fluid === "custom" ? byId("c-" + side).valueAsNumber : fluids[fluid].c;
 }
 
 function readInlets() {
   return Object.fromEntries(inletIds.map(id => [id, byId(id).valueAsNumber]));
 }
-function estimate({ ta, qa, tb, qb }, { p, r }) {
-  const drop = (ta - tb) * -Math.expm1(-p / qa);
-  return { hot: ta - drop, cold: tb + (qa / qb) * (drop / r) };
+
+function estimate({ ta, qa, tb, qb }, ca, cb) {
+  const hotC = qa * ca, coldC = qb * cb;
+  const min = Math.min(hotC, coldC), max = Math.max(hotC, coldC);
+  const r = min / max, n = U / min;
+  let effectiveness;
+  if (Math.abs(1 - r) < 1e-9) effectiveness = n / (1 + n);
+  else {
+    const decay = Math.exp(-n * (1 - r));
+    effectiveness = (1 - decay) / (1 - r * decay);
+  }
+  const heat = effectiveness * min * (ta - tb);
+  return { hot: ta - heat / hotC, cold: tb + heat / coldC };
 }
 
-function fitRun({ ta, qa, tb, qb }, { hot, cold }) {
-  const drop = ta - hot;
-  const rise = cold - tb;
-  const fraction = drop / (ta - tb);
-  if (!(fraction > 0 && fraction < 1 && rise > 0 && cold <= ta)) {
-    throw new Error("The hot outlet must fall between the inlet temperatures. The cold outlet must warm without exceeding the hot inlet.");
-  }
-  const fit = { p: -qa * Math.log1p(-fraction), r: (qa / qb) * (drop / rise) };
-  if (!Object.values(fit).every(value => Number.isFinite(value) && value > 0)) {
-    throw new Error("These readings do not give finite positive fit constants.");
-  }
-  return fit;
-}
-
-function inputProblem({ ta, qa, tb, qb }) {
+function inputProblem({ ta, qa, tb, qb }, ca, cb) {
   if (![ta, qa, tb, qb].every(Number.isFinite)) return "Enter both inlet temperatures and flows.";
   if (qa <= 0 || qb <= 0) return "Both flows must be greater than zero.";
+  if (!(ca > 0 && cb > 0)) return "Enter a heat capacity above zero for each custom fluid.";
   if (ta < -273.15 || tb < -273.15) return "Inlet temperatures must be at least −273.15 °C.";
-  if (ta < tb) return "Enter the warmer stream on the hot side.";
   return "";
+}
+
+function flowWarning({ qa, qb }) {
+  const notes = [];
+  for (const [side, flow, label] of [["a", qa, "Hot"], ["b", qb, "Cold"]]) {
+    const max = fluids[byId("fluid-" + side).value].max;
+    if (flow > max + 1e-9) notes.push(label + " flow is above the exchanger's " + max + " L/s limit for this fluid.");
+  }
+  return notes.join(" ");
 }
 
 function setFitError(message = "") {
@@ -237,12 +243,37 @@ function showStatus(id, message) {
   element.hidden = !message;
 }
 
-function renderComparison(calibration) {
-  byId("comparison").hidden = !calibration;
-  if (!calibration) return;
-  const { ta, qa, tb, qb } = calibration.inlets;
-  byId("run-inlets").textContent = "Measured run · Hot " + ta + " °C at " + qa + " L/s · Cold " + tb + " °C at " + qb + " L/s";
-  const baseline = estimate(calibration.inlets, calibration.fit);
+function render() {
+  const inlets = readInlets();
+  const ca = heatCapacity("a"), cb = heatCapacity("b");
+  const problem = inputProblem(inlets, ca, cb);
+  const result = problem ? {} : estimate(inlets, ca, cb);
+  byId("hot-result").value = temperature(result.hot);
+  byId("cold-result").value = temperature(result.cold);
+  byId("fit-status").textContent = "Counterflow model · U = " + U;
+  for (const side of ["a", "b"]) {
+    const fluid = fluids[byId("fluid-" + side).value];
+    byId("info-" + side).textContent = fluid.c === null
+      ? "Max flow " + fluid.max + " L/s"
+      : "c = " + (fluid.c < 1 ? fluid.c.toFixed(3) : fluid.c) + " · max flow " + fluid.max + " L/s";
+  }
+  let message = problem || flowWarning(inlets);
+  if (!message && !Object.values(result).every(Number.isFinite)) message = "These inputs exceed the model’s numerical range.";
+  showStatus("result-message", message);
+}
+
+function compare(event) {
+  event.preventDefault();
+  const inlets = readInlets();
+  const ca = heatCapacity("a"), cb = heatCapacity("b");
+  const problem = inputProblem(inlets, ca, cb);
+  if (problem) { setFitError(problem); return; }
+  const measured = { hot: byId("oa").valueAsNumber, cold: byId("ob").valueAsNumber };
+  if (!Object.values(measured).every(Number.isFinite)) { setFitError("Enter both measured outlets."); return; }
+  setFitError();
+  const result = estimate(inlets, ca, cb);
+  const { ta, qa, tb, qb } = inlets;
+  byId("run-inlets").textContent = "Run · Hot " + ta + " °C at " + qa + " L/s · Cold " + tb + " °C at " + qb + " L/s";
   const rows = byId("comparison-rows");
   rows.replaceChildren();
   for (const [key, label] of [["hot", "Hot"], ["cold", "Cold"]]) {
@@ -251,68 +282,73 @@ function renderComparison(calibration) {
     heading.scope = "row";
     heading.textContent = label;
     row.append(heading);
-    row.insertCell().textContent = temperature(calibration.measured[key]);
-    row.insertCell().textContent = temperature(baseline[key]);
+    row.insertCell().textContent = temperature(measured[key]);
+    row.insertCell().textContent = temperature(result[key]);
   }
-}
+  byId("comparison").hidden = false;
 
-function render() {
-  const calibration = currentCalibration();
-  const inlets = readInlets();
-  const problem = inputProblem(inlets);
-  const result = calibration && !problem ? estimate(inlets, calibration.fit) : {};
-  byId("hot-result").value = temperature(result.hot);
-  byId("cold-result").value = temperature(result.cold);
-  byId("fit-status").textContent = calibration === reference ? "Reference fit"
-    : calibration ? "Measured fit" : "Calibration needed";
-  let message = problem;
-  if (!message && !currentPair()) message = "Enter a name for each custom fluid.";
-  if (!message && !calibration) message = "Enter a measured run to calculate outlets for this fluid pair.";
-  if (!message && !Object.values(result).every(Number.isFinite)) message = "These inputs exceed the model’s numerical range.";
-  if (!message && result.cold > inlets.ta + 1e-8) message = "Estimated cold outlet exceeds the hot inlet. Check the fit at these flows.";
-  showStatus("result-message", message);
-}
-
-function loadCalibration() {
-  const calibration = currentCalibration();
-  byId("oa").value = calibration?.measured.hot ?? "";
-  byId("ob").value = calibration?.measured.cold ?? "";
-  const fit = calibration?.fit;
-  byId("coefficients").textContent = fit
-    ? "p = " + Number(fit.p.toPrecision(6)) + " L/s · r = " + Number(fit.r.toPrecision(6)) : "";
-  setFitError();
-  renderComparison(calibration);
-  render();
+  // With exactly one custom fluid, the energy balance gives its c directly.
+  const customs = ["a", "b"].filter(side => byId("fluid-" + side).value === "custom");
+  fittedCustom = null;
+  let text = "";
+  if (customs.length === 1) {
+    const drop = ta - measured.hot, rise = measured.cold - tb;
+    const c = customs[0] === "a" ? qb * cb * rise / (qa * drop) : qa * ca * drop / (qb * rise);
+    if (Number.isFinite(c) && c > 0) {
+      fittedCustom = { side: customs[0], c };
+      text = "Energy balance gives c = " + Number(c.toPrecision(4)) + " for the custom fluid.";
+    } else {
+      text = "Both outlets must have changed from their inlets to fit a custom c.";
+    }
+  }
+  byId("coefficients").textContent = text;
+  byId("use-c").hidden = !fittedCustom;
 }
 
 function setupStream(side, initialFluid) {
   const select = byId("fluid-" + side);
-  for (const [id, name] of Object.entries(fluids)) {
+  for (const [id, fluid] of Object.entries(fluids)) {
     const option = document.createElement("option");
     option.value = id;
-    option.textContent = name;
+    option.textContent = fluid.name;
     select.append(option);
   }
   select.value = initialFluid;
   const custom = byId("custom-" + side);
-  select.addEventListener("change", () => {
-    custom.hidden = select.value !== "custom";
-    loadCalibration();
-  });
-  byId("name-" + side).addEventListener("change", loadCalibration);
   const slider = byId("slider-" + side);
   const flow = byId("q" + side);
+  const limitSlider = () => {
+    const max = fluids[select.value].max;
+    slider.max = String(max);
+    slider.value = String(Math.min(flow.valueAsNumber || 0, max));
+  };
+  select.addEventListener("change", () => {
+    custom.hidden = select.value !== "custom";
+    limitSlider();
+    render();
+  });
+  byId("c-" + side).addEventListener("input", render);
   slider.addEventListener("input", () => {
     flow.value = slider.value;
     setFitError();
     render();
   });
   flow.addEventListener("input", () => {
-    if (Number.isFinite(flow.valueAsNumber)) {
-      slider.max = String(Math.max(150, Math.ceil(flow.valueAsNumber)));
-      slider.value = flow.value;
-    }
+    if (Number.isFinite(flow.valueAsNumber)) slider.value = String(Math.min(flow.valueAsNumber, Number(slider.max)));
   });
+  limitSlider();
+}
+
+const table = byId("fluid-table");
+for (const fluid of Object.values(fluids)) {
+  if (fluid.c === null) continue;
+  const row = table.insertRow();
+  const heading = document.createElement("th");
+  heading.scope = "row";
+  heading.textContent = fluid.name;
+  row.append(heading);
+  row.insertCell().textContent = fluid.c < 1 ? fluid.c.toFixed(3) : String(fluid.c);
+  row.insertCell().textContent = fluid.max;
 }
 
 setupStream("a", "press-nitrogen");
@@ -323,35 +359,16 @@ for (const id of inletIds) {
     render();
   });
 }
-for (const id of ["oa", "ob"]) {
-  byId(id).addEventListener("input", () => setFitError());
-}
-
-byId("fit-form").addEventListener("submit", event => {
-  event.preventDefault();
-  const key = currentPair();
-  const inlets = readInlets();
-  const problem = inputProblem(inlets);
-  if (!key || problem) {
-    setFitError(problem || "Enter a name for each custom fluid.");
-    return;
-  }
-  const measured = { hot: byId("oa").valueAsNumber, cold: byId("ob").valueAsNumber };
-  try {
-    calibrations.set(key, { inlets, measured, fit: fitRun(inlets, measured) });
-  } catch (error) {
-    setFitError(error.message);
-    return;
-  }
-  loadCalibration();
+for (const id of ["oa", "ob"]) byId(id).addEventListener("input", () => setFitError());
+byId("fit-form").addEventListener("submit", compare);
+byId("use-c").addEventListener("click", () => {
+  if (!fittedCustom) return;
+  byId("c-" + fittedCustom.side).value = Number(fittedCustom.c.toPrecision(4));
+  render();
+  byId("fit-form").requestSubmit();  // refresh the comparison with the new c
 });
 
-byId("reset").addEventListener("click", () => {
-  calibrations.delete(currentPair());
-  loadCalibration();
-});
-
-loadCalibration();
+render();
 </script>
 </body>
 </html>
