@@ -79,12 +79,12 @@ th:first-child { text-align:left; }
 <body>
 <main>
   <header>
-    <div class="identity"><span class="version">v0.4</span> <span class="version ai" title="Model fitted and page built with help from Claude">AI-assisted</span><h1>Industrialist Heat Exchanger</h1></div>
+    <div class="identity"><span class="version">v0.5</span> <span class="version ai" title="Model fitted and page built with help from Claude">AI-assisted</span><h1>Industrialist Heat Exchanger</h1></div>
     <section class="output-summary" aria-labelledby="results-title">
       <h2 id="results-title">Steady-state outlet temperatures</h2>
       <div class="outputs" aria-live="polite">
-        <div class="outlet hot"><small>Hot outlet</small><output id="hot-result">—</output></div>
-        <div class="outlet cold"><small>Cold outlet</small><output id="cold-result">—</output></div>
+        <div class="outlet hot"><small>Hot outlet</small><output id="hot-result">—</output><small id="hot-sign">Sign shows —</small></div>
+        <div class="outlet cold"><small>Cold outlet</small><output id="cold-result">—</output><small id="cold-sign">Sign shows —</small></div>
       </div>
     </section>
   </header>
@@ -102,14 +102,14 @@ th:first-child { text-align:left; }
         <div class="row">
           <div>
             <label>Fluid<select id="fluid-a" aria-label="Hot fluid"></select></label>
-            <label class="custom" id="custom-a" hidden>Custom heat capacity c<input id="c-a" aria-label="Hot custom heat capacity" type="number" step="any" min="0" value="1"></label>
+            <label class="custom" id="custom-a" hidden>Custom heat capacity (MF/(L·°C))<input id="c-a" aria-label="Hot custom heat capacity" type="number" step="any" min="0" value="25"></label>
             <small id="info-a" class="muted"></small>
           </div>
           <label>Inlet temperature (°C)<input id="ta" aria-label="Hot inlet temperature (°C)" type="number" step="any" value="150"></label>
           <div class="flow">
             <label for="qa">Flow (L/s)</label>
             <div class="flow-control">
-              <input id="slider-a" aria-label="Hot flow slider (L/s)" type="range" min="0.01" max="150" step="0.01" value="86.54">
+              <input id="slider-a" aria-label="Hot flow slider (L/s)" type="range" min="0.01" max="360" step="0.01" value="86.54">
               <input id="qa" aria-label="Hot flow (L/s)" type="number" step="any" value="86.54">
             </div>
           </div>
@@ -120,14 +120,14 @@ th:first-child { text-align:left; }
         <div class="row">
           <div>
             <label>Fluid<select id="fluid-b" aria-label="Cold fluid"></select></label>
-            <label class="custom" id="custom-b" hidden>Custom heat capacity c<input id="c-b" aria-label="Cold custom heat capacity" type="number" step="any" min="0" value="1"></label>
+            <label class="custom" id="custom-b" hidden>Custom heat capacity (MF/(L·°C))<input id="c-b" aria-label="Cold custom heat capacity" type="number" step="any" min="0" value="25"></label>
             <small id="info-b" class="muted"></small>
           </div>
           <label>Inlet temperature (°C)<input id="tb" aria-label="Cold inlet temperature (°C)" type="number" step="any" value="18"></label>
           <div class="flow">
             <label for="qb">Flow (L/s)</label>
             <div class="flow-control">
-              <input id="slider-b" aria-label="Cold flow slider (L/s)" type="range" min="0.01" max="150" step="0.01" value="21.53">
+              <input id="slider-b" aria-label="Cold flow slider (L/s)" type="range" min="0.01" max="360" step="0.01" value="21.53">
               <input id="qb" aria-label="Cold flow (L/s)" type="number" step="any" value="21.53">
             </div>
           </div>
@@ -168,7 +168,8 @@ th:first-child { text-align:left; }
         <p><code>E = (1 − e<sup>−N(1−r)</sup>) / (1 − r·e<sup>−N(1−r)</sup>)</code><br>
         <code>Q = E · C<sub>min</sub> · (T<sub>hot,in</sub> − T<sub>cold,in</sub>)</code><br>
         <code>T<sub>hot,out</sub> = T<sub>hot,in</sub> − Q / C<sub>hot</sub></code> · <code>T<sub>cold,out</sub> = T<sub>cold,in</sub> + Q / C<sub>cold</sub></code></p>
-        <p class="muted">U = 17.54. Heat capacities are relative to water = 4.18, fitted to 20 measured runs (all within 1 °C of the game's whole-degree display).</p>
+        <p class="muted">U = 18,000 MF/(s·°C), c in MF/(L·°C) from the Industrialist wiki. Both sides at their 90,000 MF/(s·°C) limit transfer exactly 1/6 of the temperature difference, which fixes U = 90,000 / 5; nothing is fitted. Max flow per side = min(360, 90,000 / c) L/s.</p>
+        <p class="muted">The in-game sign rounds down, so it shows &lfloor;T&rfloor;. Checked against 40 recorded runs (80 sign readings, including steam, methane, crude oil and liquid iron): every reading matches, apart from a few results that land almost exactly on a whole degree, where the game can show one degree lower. The 360 L/s limit for plain gases is from the wiki; runs so far only went up to 120 L/s.</p>
         <table>
           <thead><tr><th scope="col">Fluid</th><th scope="col">c</th><th scope="col">Max flow (L/s)</th></tr></thead>
           <tbody id="fluid-table"></tbody>
@@ -203,19 +204,27 @@ th:first-child { text-align:left; }
 
 const byId = id => document.getElementById(id);
 const inletIds = ["ta", "qa", "tb", "qb"];
-const U = 17.54;
-// c relative to water = 4.18; max = heat exchanger inlet flow limit (L/s).
+// Specific heat capacities in MF/(L·°C) from the Industrialist wiki; U in MF/(s·°C).
+// Both sides at 90,000 MF/(s·°C) transfer exactly 1/6 of the temperature difference, so U = 90000 / 5.
+const U = 18000;
+const maxFlow = c => Math.min(360, 90000 / c);
 const fluids = {
-  water: { name: "Water", c: 4.18, max: 21.53 },
-  "distilled-water": { name: "Distilled water", c: 3.88, max: 21.53 },
-  "press-nitrogen": { name: "Pressurized nitrogen", c: 1.007, max: 86.54 },
-  "press-hydrogen": { name: "Pressurized hydrogen", c: 0.982, max: 88.09 },
-  "press-helium": { name: "Pressurized helium", c: 0.713, max: 121.32 },
-  nitrogen: { name: "Nitrogen gas", c: 0.100, max: 120 },
-  hydrogen: { name: "Hydrogen gas", c: 0.098, max: 120 },
-  helium: { name: "Helium gas", c: 0.071, max: 120 },
-  custom: { name: "Custom fluid", c: null, max: 120 }
+  water: { name: "Water", c: 4180 },
+  "distilled-water": { name: "Distilled water", c: 4180 },
+  "press-nitrogen": { name: "Pressurized nitrogen", c: 1040 },
+  "press-hydrogen": { name: "Pressurized hydrogen", c: 1021.7 },
+  "press-helium": { name: "Pressurized helium", c: 741.8 },
+  exhaust: { name: "Exhaust", c: 350 },
+  steam: { name: "Steam (any pressure)", c: 139.333 },
+  nitrogen: { name: "Nitrogen gas", c: 104 },
+  hydrogen: { name: "Hydrogen gas", c: 102.17 },
+  helium: { name: "Helium gas", c: 74.18 },
+  methane: { name: "Methane", c: 55 },
+  "tail-gas": { name: "Tail gas", c: 50 },
+  other: { name: "Any other fluid", c: 25 },
+  custom: { name: "Custom fluid", c: null }
 };
+for (const fluid of Object.values(fluids)) fluid.max = fluid.c === null ? 360 : Number(maxFlow(fluid.c).toFixed(2));
 let fittedCustom = null;
 
 function heatCapacity(side) {
@@ -267,6 +276,11 @@ function temperature(value) {
   return Number.isFinite(value) ? value.toFixed(2) + " °C" : "—";
 }
 
+// The in-game sign rounds down to the whole degree.
+function sign(value) {
+  return "Sign shows " + (Number.isFinite(value) ? Math.floor(value) + " °C" : "—");
+}
+
 function showStatus(id, message) {
   const element = byId(id);
   element.textContent = message;
@@ -280,12 +294,16 @@ function render() {
   const result = problem ? {} : estimate(inlets, ca, cb);
   byId("hot-result").value = temperature(result.hot);
   byId("cold-result").value = temperature(result.cold);
+  byId("hot-sign").textContent = sign(result.hot);
+  byId("cold-sign").textContent = sign(result.cold);
   byId("fit-status").textContent = "Counterflow model · U = " + U;
   for (const side of ["a", "b"]) {
     const fluid = fluids[byId("fluid-" + side).value];
+    const custom = byId("c-" + side).valueAsNumber;
+    const max = fluid.c === null ? (custom > 0 ? Number(maxFlow(custom).toFixed(2)) : 360) : fluid.max;
     byId("info-" + side).textContent = fluid.c === null
-      ? "Max flow " + fluid.max + " L/s"
-      : "c = " + (fluid.c < 1 ? fluid.c.toFixed(3) : fluid.c) + " · max flow " + fluid.max + " L/s";
+      ? "Max flow " + max + " L/s"
+      : "c = " + fluid.c + " MF/(L·°C) · max flow " + max + " L/s";
   }
   let message = problem || flowWarning(inlets);
   if (!message && !Object.values(result).every(Number.isFinite)) message = "These inputs exceed the model’s numerical range.";
@@ -402,9 +420,9 @@ render();
 
 // ---- Cryogenic loop ----
 const gasLoop = {
-  N: { name: "Nitrogen", cp: 1.007, cg: 0.100, a: 318.47, b: 2.03085, cutoff: 502, floorIn: -195, floorOut: -194.99, pc: 940e3, pe: 1.41e6 },
-  H: { name: "Hydrogen", cp: 0.982, cg: 0.098, a: 340.02, b: 2.10491, cutoff: 463, floorIn: -250, floorOut: -249.98, pc: 980e3, pe: 1.17e6 },
-  He: { name: "Helium", cp: 0.713, cg: 0.071, a: 506.33, b: 2.67634, cutoff: 395.5, floorIn: -268, floorOut: -267.98, pc: 1.1e6, pe: 1.14e6 }
+  N: { name: "Nitrogen", cp: 1040, cg: 104, a: 318.47, b: 2.03085, cutoff: 502, floorIn: -195, floorOut: -194.99, pc: 940e3, pe: 1.41e6 },
+  H: { name: "Hydrogen", cp: 1021.7, cg: 102.17, a: 340.02, b: 2.10491, cutoff: 463, floorIn: -250, floorOut: -249.98, pc: 980e3, pe: 1.17e6 },
+  He: { name: "Helium", cp: 741.8, cg: 74.18, a: 506.33, b: 2.67634, cutoff: 395.5, floorIn: -268, floorOut: -267.98, pc: 1.1e6, pe: 1.14e6 }
 };
 function compressorOut(g, x) { return x >= gasLoop[g].cutoff ? null : gasLoop[g].a + gasLoop[g].b * (x - 18); }
 function expanderOut(g, x) {
@@ -455,7 +473,7 @@ function renderLoop() {
   const flow = Math.min(3 * n, 12 * m);
   const notes = [];
   if (3 * n < 12 * m) notes.push("Compressors limit the flow: " + n + " make " + 3 * n + "/s but " + m + " expander(s) want " + 12 * m + "/s (4 compressors per expander).");
-  if (10 * flow / k > 120) notes.push("Each exchanger sees " + (10 * flow / k).toFixed(0) + " L/s of cold gas; the limit is 120. Use at least " + Math.ceil(10 * flow / 120) + " exchangers.");
+  if (10 * flow / k > 360) notes.push("Each exchanger sees " + (10 * flow / k).toFixed(0) + " L/s of cold gas; the limit is 360. Use at least " + Math.ceil(10 * flow / 360) + " exchangers.");
   if (flow / k > { N: 86.54, H: 88.09, He: 121.32 }[g]) notes.push("Pressurized flow per exchanger exceeds its limit.");
   const r = solveLoop(g, flow, k, cool, load);
   if (r.fail) { msg.textContent = r.fail; return; }
