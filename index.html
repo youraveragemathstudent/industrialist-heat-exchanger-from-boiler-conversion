@@ -32,6 +32,11 @@ output { color:var(--stream); display:block; font-size:clamp(1.1rem,3.2vw,2rem);
 .layout { display:grid; grid-template-columns:minmax(170px,1fr) minmax(0,2.6fr); gap:16px; margin-top:20px; align-items:stretch; }
 .panel { background:var(--panel); border:1px solid var(--edge); border-radius:10px; padding:18px; min-width:0; }
 .hardware { min-height:250px; }
+.hardware label { margin-bottom:10px; }
+.lc-count { font:650 clamp(1.4rem,3vw,2rem)/1.2 ui-monospace,monospace; color:var(--cold); margin:12px 0 4px; }
+.lc-loops { margin:8px 0 0; padding-left:1.2rem; font-size:.84rem; }
+.lc-loops li { margin-bottom:10px; }
+.lc-loops ul { margin:3px 0 0; padding-left:1rem; }
 .section-head { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; margin-bottom:15px; }
 .muted { color:var(--muted); }
 fieldset { margin:0 0 12px; min-width:0; border:1px solid var(--edge); border-radius:8px; padding:10px 13px 13px; }
@@ -79,7 +84,7 @@ th:first-child { text-align:left; }
 <body>
 <main>
   <header>
-    <div class="identity"><span class="version">v0.5</span> <span class="version ai" title="Model fitted and page built with help from Claude">AI-assisted</span><h1>Industrialist Heat Exchanger</h1></div>
+    <div class="identity"><span class="version">v0.6</span> <span class="version ai" title="Model fitted and page built with help from Claude">AI-assisted</span><h1>Industrialist Heat Exchanger</h1></div>
     <section class="output-summary" aria-labelledby="results-title">
       <h2 id="results-title">Steady-state outlet temperatures</h2>
       <div class="outputs" aria-live="polite">
@@ -90,7 +95,15 @@ th:first-child { text-align:left; }
   </header>
   <div class="layout">
     <section class="panel hardware" aria-labelledby="hardware-title">
-      <h2 id="hardware-title">Hardware Setup</h2>
+      <h2 id="hardware-title">Loop calculator</h2>
+      <p class="muted" style="font-size:.84rem">Finds the fewest chained loops that make cold gas at your target. Each loop after the first pre-cools its compressed gas with the previous loop's cold gas.</p>
+      <label>Gas<select id="lc-gas"><option value="N">Nitrogen</option><option value="H">Hydrogen</option><option value="He">Helium</option></select></label>
+      <label>Target temperature (&deg;C)<input id="lc-target" type="number" step="any" value="-230"></label>
+      <label>Cold gas flow needed (L/s)<input id="lc-flow" type="number" step="any" min="1" value="120"></label>
+      <label>Max regenerative exchangers per loop<input id="lc-kmax" type="number" min="1" step="1" value="4"></label>
+      <p id="lc-count" class="lc-count" aria-live="polite"></p>
+      <p id="lc-msg" class="status muted" aria-live="polite"></p>
+      <ol id="lc-loops" class="lc-loops"></ol>
     </section>
     <section class="panel" aria-labelledby="inputs-title">
       <div class="section-head">
@@ -494,6 +507,86 @@ function renderLoop() {
 }
 for (const id of ["lp-gas", "lp-n", "lp-m", "lp-k", "lp-cool", "lp-load"]) byId(id).addEventListener("input", renderLoop);
 renderLoop();
+
+// ---- Loop calculator (chained loops) ----
+// Loop 1: compressor -> water cooler -> regenerative exchangers -> expander.
+// Loop i > 1 adds a pre-cooler after its water cooler, cooled by loop i-1's cold gas, which then
+// returns through loop i-1's own regenerative exchangers. Every loop has the same hardware.
+function solveCascade(g, F, k, L, cool) {
+  const G = gasLoop[g], Cp = F * G.cp, Cg = 10 * F * G.cg, u = U * k;
+  const t1 = Array(L).fill(cool), t4 = Array(L).fill(-100), pre = Array(L).fill(cool), out = [];
+  for (let it = 0; it < 20000; it++) {
+    let change = 0;
+    for (let i = 0; i < L; i++) {
+      const t2 = compressorOut(g, t1[i]);
+      if (t2 === null) return { fail: "Loop " + (i + 1) + "'s compressor inlet reaches " + t1[i].toFixed(0) + " °C, past its cutoff." };
+      const th = Math.min(t2, cool);
+      let cooled = th;
+      if (i > 0) { const [h, c] = exchange(Cp, Cg, u, th, t4[i - 1]); cooled = h; pre[i] = c; }
+      const [t3, t5] = exchange(Cp, Cg, u, cooled, i < L - 1 ? pre[i + 1] : t4[i]);
+      const t4n = expanderOut(g, t3);
+      change = Math.max(change, Math.abs(t4n - t4[i]), Math.abs(t5 - t1[i]));
+      t4[i] = t4n; t1[i] = t5;
+      out[i] = { t1: t5, t2, th, cooled, t3, t4: t4n };
+    }
+    if (change < 1e-8) return { stages: out };
+  }
+  return { stages: out, note: "Did not fully settle." };
+}
+function renderCalc() {
+  const g = byId("lc-gas").value, G = gasLoop[g];
+  const target = byId("lc-target").valueAsNumber, Q = byId("lc-flow").valueAsNumber, kmax = byId("lc-kmax").valueAsNumber;
+  const count = byId("lc-count"), msg = byId("lc-msg"), list = byId("lc-loops");
+  count.textContent = ""; list.replaceChildren();
+  if (![target, Q, kmax].every(Number.isFinite) || Q <= 0 || kmax < 1) { msg.textContent = "Enter a target, a flow above 0 and at least 1 exchanger."; return; }
+  if (target <= G.floorOut) { msg.textContent = G.name + " can't be expanded below " + G.floorIn + " °C; pick a target above that."; return; }
+  const F = Q / 10;  // pressurized flow; the expander makes 10x that as plain gas
+  const pMax = { N: 86.54, H: 88.09, He: 121.32 }[g];
+  const n = Math.ceil(F / 3), m = Math.ceil(F / 12);
+  const kmin = Math.max(1, Math.ceil(Q / 360), Math.ceil(F / pMax));
+  if (kmin > kmax) { msg.textContent = Q + " L/s needs at least " + kmin + " exchangers per bank to stay under the flow limits; raise the max."; return; }
+  const maxLoops = 6;
+  let found = null, best = null;
+  for (let L = 1; L <= maxLoops && !found; L++) {
+    for (let k = kmin; k <= kmax; k++) {
+      const r = solveCascade(g, F, k, L, 18);
+      if (r.fail) continue;
+      const t = r.stages[L - 1].t4;
+      if (!best || t < best.t - 0.1) best = { L, k, r, t };  // extra loops that gain < 0.1 °C don't count
+      if (t <= target) { found = { L, k, r, t }; break; }
+    }
+  }
+  const pick = found || best;
+  if (!pick) { msg.textContent = "No setup settles; every option trips a compressor cutoff."; return; }
+  const { L, k, r } = pick;
+  count.textContent = found ? L + (L === 1 ? " loop" : " loops") : "Not reachable";
+  msg.textContent = found
+    ? "Cold gas out: " + r.stages[L - 1].t4.toFixed(1) + " °C at " + Q + " L/s (target " + target + " °C)."
+    : "The coldest this can get within " + maxLoops + " loops and " + kmax + " exchangers per loop is " + pick.t.toFixed(1) + " °C. Raise the exchanger limit or the target.";
+  if (r.note) msg.textContent += " " + r.note;
+  r.stages.forEach((st, i) => {
+    const li = document.createElement("li"), ul = document.createElement("ul");
+    li.textContent = i === L - 1 ? "Final loop" : "Pre-cooling loop for loop " + (i + 2);
+    const items = [
+      n + " compressor" + (n > 1 ? "s" : "") + ", " + m + " turbo expander" + (m > 1 ? "s" : "") + ", " + k + " regenerative exchanger" + (k > 1 ? "s" : ""),
+      "Water cooler: " + st.t2.toFixed(0) + " → " + st.th.toFixed(0) + " °C"
+    ];
+    if (i > 0) items.push(k + " pre-cooler exchanger" + (k > 1 ? "s" : "") + " fed by loop " + i + "'s cold gas: " + st.th.toFixed(0) + " → " + st.cooled.toFixed(1) + " °C");
+    items.push("Regenerative exchangers → expander inlet " + st.t3.toFixed(1) + " °C → cold gas " + st.t4.toFixed(1) + " °C");
+    items.push(i < L - 1
+      ? "Cold gas goes to loop " + (i + 2) + "'s pre-cooler, then back through this loop's regenerative exchangers (returns at " + st.t1.toFixed(1) + " °C)"
+      : "Tap the cold gas after the expander; it returns through the regenerative exchangers at " + st.t1.toFixed(1) + " °C");
+    for (const t of items) { const x = document.createElement("li"); x.textContent = t; ul.append(x); }
+    li.append(ul); list.append(li);
+  });
+  const fmt = v => (v / 1e6).toFixed(2) + "M";
+  const note = document.createElement("li"); note.style.listStyle = "none";
+  note.className = "muted";
+  note.textContent = "Nominal power, all loops: compressors " + fmt(L * n * G.pc) + " MF/s, expander refund " + fmt(L * m * G.pe) + " MF/s.";
+  list.append(note);
+}
+for (const id of ["lc-gas", "lc-target", "lc-flow", "lc-kmax"]) byId(id).addEventListener("input", renderCalc);
+renderCalc();
 </script>
 </body>
 </html>
