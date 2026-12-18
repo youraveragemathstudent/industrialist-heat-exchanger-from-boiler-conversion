@@ -179,6 +179,8 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <button type="button" class="sm" id="dz-mode-probe" aria-pressed="false">Probe</button>
       <label class="inline"><input type="checkbox" id="dz-allprobes"> Show all probes</label>
       <button type="button" class="sm" id="dz-fromchain">Load chain from above</button>
+      <button type="button" class="sm" data-dzex="N|0">Example: 1 nitrogen loop</button>
+      <button type="button" class="sm" data-dzex="N,N,N|0,8,8">Example: 3 nitrogen loops (to −195 °C)</button>
       <button type="button" class="sm" id="dz-clear">Clear</button>
       <button type="button" class="sm" id="dz-export">Export / import</button>
     </div>
@@ -1181,8 +1183,8 @@ function dzLoad(d) {
   dz = { nodes, edges, next: Math.max(Number(d.next) || 1, nodes.length + edges.length + 1) }; dzSel = null;
 }
 function dzSave() { try { localStorage.setItem("hx-designer", JSON.stringify(dzData())); } catch {} }
-function dzFromChain() {
-  const { gases, ks } = chainState, ret = byId("ch-ret").valueAsNumber;
+function dzFromChain(custom) {
+  const { gases, ks } = custom || chainState, ret = custom ? 18 : byId("ch-ret").valueAsNumber;
   dz = { nodes: [], edges: [], next: 1 }; dzSel = null;
   const L = gases.length, rows = [];
   for (let j = 0; j < L; j++) {
@@ -1203,7 +1205,11 @@ function dzFromChain() {
   dz.edges.find(e => e.from[0] === lastR.exp.id).probe = true;
   dzChanged(); byId("dz-msg").textContent = "Loaded your " + L + "-loop chain. " + byId("dz-msg").textContent;
 }
-byId("dz-fromchain").addEventListener("click", dzFromChain);
+byId("dz-fromchain").addEventListener("click", () => dzFromChain());
+for (const b of document.querySelectorAll("[data-dzex]")) b.addEventListener("click", () => {
+  const [g, k] = b.dataset.dzex.split("|");
+  dzFromChain({ gases: g.split(","), ks: [0].concat(k.split(",").slice(1).map(Number)) });
+});
 const pal = byId("dz-palette");
 for (const [type, T] of Object.entries(DZ_TYPES)) {
   const b = document.createElement("button"); b.type = "button"; b.title = "Add " + T.name;
