@@ -1117,7 +1117,7 @@ function dzRender() {
     const pa = dzPortXY(a, e.from[1]), pb = dzPortXY(b, e.to[1]), P = dzPath(pa, pb, e.vias), s = st[e.id];
     const g = svgE("g", { "data-kind": "edge", "data-edge": e.id });
     g.append(svgE("path", { d: P.d, class: "hit" }));
-    const path = svgE("path", { d: P.d, class: "pipe" + (dzSel && dzSel.edge === e.id ? " sel" : ""), stroke: e.color || (s.f > 1e-9 ? tempColor(s.T) : "#4a5560"), "marker-end": "url(#dz-ar)" });
+    const path = svgE("path", { d: P.d, class: "pipe" + (dzSel && dzSel.edge === e.id ? " sel" : ""), stroke: e.color || (s.f > 1e-9 ? (s.fluid === "W" ? "#2447b8" : tempColor(s.T)) : "#4a5560"), "marker-end": "url(#dz-ar)" });
     path.append(svgE("title", {}, dzText(s) + (edgeWarn[e.id] ? "\n⚠ " + edgeWarn[e.id] : "")));
     g.append(path); pipes.append(g);
     if (e.probe || showAll) {
