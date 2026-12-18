@@ -1144,7 +1144,7 @@ function dzDetail(n) {
   const P = Math.max(1, n.p.count || 1), S = n.type === "hx" ? Math.max(1, n.p.series || 1) : 1;
   if (P * S <= 1) { box.hidden = true; return; }
   box.hidden = false;
-  const two = n.type === "hx", rowH = 84, X0 = 210, SP = 104, xr = X0 + S * SP + 110, W = (two ? xr : X0 + S * SP) + 90, H = P * rowH + 78, XL = 80;
+  const two = n.type === "hx", rowH = 84, X0 = 210, SP = 104, xr = X0 + S * SP + 110, W = (two ? xr : X0 + S * SP) + 90, H = P * rowH + 96, XL = 80;
   const svg = svgE("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Inside the " + DZ_TYPES[n.type].name + ": " + P + " parallel branches with " + S + " in series each" });
   svg.setAttribute("width", W);
   const defs = svgE("defs", {});
@@ -1153,20 +1153,25 @@ function dzDetail(n) {
   const line = (pts, col, arrow) => svg.append(svgE("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: col === "a" ? "#ffab7d" : "#78dbe1", "stroke-width": 3, "stroke-linejoin": "round", "marker-end": arrow ? "url(#d" + col + ")" : "none" }));
   const txt = (x, y, t, a, st) => { const e = svgE("text", { x, y, "text-anchor": a || "middle" }, t); if (st) e.setAttribute("style", st); svg.append(e); };
   const st = dzSim && dzSim.st, inFlow = port => st ? dz.edges.filter(e => e.to[0] === n.id && e.to[1] === port).reduce((a, e) => a + st[e.id].f, 0) : 0;
-  const fa = inFlow(two ? "inA" : "in"), fb = two ? inFlow("inB") : 0, y = i => 66 + i * rowH;
+  const fa = inFlow(two ? "inA" : "in"), fb = two ? inFlow("inB") : 0, y = i => 90 + i * rowH;
   const pct = i => 100 / (P - i);
   txt(XL, 18, two ? "Side A in" : "Flow in", "middle", "font-weight:700;fill:#ffab7d");
   if (two) txt(xr, 18, "Side B in", "middle", "font-weight:700;fill:#78dbe1");
   if (fa > 0) txt(XL, 34, fa.toFixed(1) + " L/s", "middle", "fill:#9fb0bf;font-size:11px");
   if (two && fb > 0) txt(xr, 34, fb.toFixed(1) + " L/s", "middle", "fill:#9fb0bf;font-size:11px");
   // main lines
-  if (P > 1) { line([[XL, 40], [XL, y(P - 1) - 6]], "a", false); if (two) line([[xr, 40], [xr, y(P - 1) - 6]], "c", false); }
+  // each Valve Control: 1 input (top), 2 outputs: bypass (to its branch) and straight (down to the next valve)
+  for (const [x, c, show] of [[XL, "a", true], [xr, "c", two]]) {
+    if (!show || P < 2) continue;
+    line([[x, 46], [x, y(0) - 22]], c, true);
+    for (let i = 0; i < P - 1; i++) line([[x, y(i) + 22], [x, y(i + 1) - 22]], c, true);
+  }
   for (let i = 0; i < P; i++) {
     const yy = y(i), ya = two ? yy - 8 : yy;
     // branch lines through the series units
-    line([[XL, ya], [X0 + S * SP - 6, ya]], "a", false);
+    line([[P > 1 ? XL + 26 : XL, ya], [X0 + S * SP - 6, ya]], "a", false);
     line([[X0 + (S - 1) * SP + 36, ya], [X0 + S * SP + 30, ya]], "a", true);
-    if (two) { line([[xr, yy + 8], [X0 + 20, yy + 8]], "c", false); line([[X0 - 4, yy + 8], [X0 - 40, yy + 8]], "c", true); }
+    if (two) { line([[P > 1 ? xr - 26 : xr, yy + 8], [X0 + 20, yy + 8]], "c", false); line([[X0 - 4, yy + 8], [X0 - 40, yy + 8]], "c", true); }
     txt(X0 - 66, yy - 36, "Branch " + (i + 1) + " · " + (fa > 0 ? (fa / P).toFixed(2) + " L/s" : "1/" + P + " of the flow"), "start", "font-size:11px;fill:#9fb0bf");
   }
   for (let i = 0; i < P; i++) for (let j = 0; j < S; j++) {
@@ -1181,6 +1186,8 @@ function dzDetail(n) {
       const cy = y(i); svg.append(svgE("rect", { x: x - 26, y: cy - 22, width: 52, height: 44, rx: 6, fill: "#1b232b", stroke: col, "stroke-width": 1.3 }));
       svg.append(svgE("image", { href: ICONS["fluid-valve-control"], x: x - 22, y: cy - 20, width: 44, height: 40, preserveAspectRatio: "xMidYMid meet", transform: "rotate(90 " + x + " " + cy + ")" }));
       txt(x + (x === XL ? -34 : 34), cy + 4, fmtPct(pct(i)) + "%", x === XL ? "end" : "start", "font-weight:700;fill:" + col);
+      if (!last) txt(x + (x === XL ? -8 : 8), cy + 36, "straight", x === XL ? "end" : "start", "font-size:10px;fill:#9fb0bf");
+      txt(x + (x === XL ? 30 : -30), x === XL ? cy - 8 : cy + 24, "bypass", x === XL ? "start" : "end", "font-size:10px;fill:#9fb0bf");
     }
   }
   const h = document.createElement("h3"); h.textContent = "Inside: " + DZ_TYPES[n.type].name;
