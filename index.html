@@ -173,6 +173,7 @@ label.inline input { width:auto; min-height:0; margin:0; }
     </table></div>
     <h3>Layout</h3>
     <div class="legend"><span><i style="background:var(--hot)"></i>pressurized gas (hot to cold)</span><span><i style="background:var(--cold)"></i>cold exhaust and returns</span></div>
+    <div class="btns"><button type="button" class="sm" id="ch-png">Save PNG</button> <button type="button" class="sm" id="ch-png-t">Save PNG (transparent)</button></div>
     <div class="scroll" id="ch-diagram"></div>
     <ul id="ch-notes" class="muted"></ul>
   </section>
@@ -197,6 +198,8 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <button type="button" class="sm" data-dzex="N,N,N|0,8,8">Example: 3 nitrogen loops (to −195 °C)</button>
       <button type="button" class="sm" id="dz-clear">Clear</button>
       <button type="button" class="sm" id="dz-export">Export / import</button>
+      <button type="button" class="sm" id="dz-png">Save PNG</button>
+      <button type="button" class="sm" id="dz-png-t">Save PNG (transparent)</button>
     </div>
     <div class="dz-wrap">
       <div class="dz-palette" id="dz-palette" aria-label="Machines"></div>
@@ -208,6 +211,7 @@ label.inline input { width:auto; min-height:0; margin:0; }
       </div>
     </div>
     <div id="dz-io" hidden>
+      <p class="muted">Your whole design as text. <b>Export:</b> copy everything in the box and save it somewhere (a note or file). <b>Import:</b> paste a saved design over the box and press Load. Loading replaces what is on the canvas, and Undo brings it back.</p>
       <textarea id="dz-json" rows="6" spellcheck="false" aria-label="Design JSON"></textarea>
       <div class="btns"><button type="button" class="sm" id="dz-import">Load this design</button></div>
     </div>
@@ -847,6 +851,8 @@ function renderChain() {
   note("Compressor and expander curves are community fits; only the exchanger model was validated against our own runs.");
   drawChain(out.res, ks, ret);
 }
+byId("ch-png").addEventListener("click", () => pngButton("#ch-diagram svg", false, "chained-loops.png", [], "ch-msg"));
+byId("ch-png-t").addEventListener("click", () => pngButton("#ch-diagram svg", true, "chained-loops-transparent.png", [], "ch-msg"));
 byId("ch-add").addEventListener("click", () => { if (chainState.gases.length < 12) { chainState.gases.push(chainState.gases[chainState.gases.length - 1]); chainState.ks.push(chainState.ks[chainState.ks.length - 1] || 8); buildChainRows(); renderChain(); } });
 byId("ch-del").addEventListener("click", () => { if (chainState.gases.length > 1) { chainState.gases.pop(); chainState.ks.pop(); buildChainRows(); renderChain(); } });
 for (const b of document.querySelectorAll("[data-preset]")) b.addEventListener("click", () => { chainFromText(b.dataset.preset); buildChainRows(); renderChain(); });
@@ -857,6 +863,31 @@ byId("ch-link").addEventListener("click", async () => {
 });
 if (location.hash.startsWith("#chain=")) chainFromText(decodeURIComponent(location.hash.slice(7)));
 buildChainRows(); renderChain();
+// ---- PNG export ----
+async function svgToPng(svg, transparent, filename, drop) {
+  const vb = svg.viewBox.baseVal, W = Math.ceil(vb.width), H = Math.ceil(vb.height), scale = 2;
+  const clone = svg.cloneNode(true), src = [svg, ...svg.querySelectorAll("*")], dst = [clone, ...clone.querySelectorAll("*")];
+  const props = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-dasharray", "stroke-linecap", "stroke-linejoin", "opacity", "font-family", "font-size", "font-weight", "text-anchor"];
+  src.forEach((el, i) => { const cs = getComputedStyle(el); let st = ""; for (const p of props) st += p + ":" + cs.getPropertyValue(p) + ";"; dst[i].setAttribute("style", st); });
+  for (const sel of drop || []) clone.querySelectorAll(sel).forEach(e => e.remove());
+  clone.querySelectorAll("title").forEach(e => e.remove());
+  clone.removeAttribute("class"); clone.setAttribute("width", W); clone.setAttribute("height", H); clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("style", "");
+  if (!transparent) { const r = document.createElementNS("http://www.w3.org/2000/svg", "rect"); r.setAttribute("x", vb.x); r.setAttribute("y", vb.y); r.setAttribute("width", W); r.setAttribute("height", H); r.setAttribute("fill", "#101419"); clone.insertBefore(r, clone.firstChild.nextSibling || clone.firstChild); }
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml;charset=utf-8" }));
+  const img = new Image(); img.decoding = "sync";
+  await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+  const cv = document.createElement("canvas"); cv.width = W * scale; cv.height = H * scale;
+  const ctx = cv.getContext("2d"); ctx.drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
+  const blob = await new Promise(res => cv.toBlob(res, "image/png"));
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = filename; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function pngButton(svgSel, transparent, name, drop, msgId) {
+  const svg = document.querySelector(svgSel), msg = byId(msgId);
+  if (!svg || !svg.viewBox.baseVal.width) { msg.textContent = "Nothing to export yet."; return; }
+  try { await svgToPng(svg, transparent, name, drop); msg.textContent = "Saved " + name + "."; } catch { msg.textContent = "Couldn't make the PNG in this browser."; }
+}
 // ---- System designer ----
 const DZ_TYPES = {
   source:       { name: "Source", icon: "gold-fluid-storage-silo", ports: [["out", "out", 52, 0, "R"]], p: { fluid: "N", form: "gas", flow: 120, temp: 18 } },
@@ -1316,6 +1347,8 @@ byId("dz-mode-edit").addEventListener("click", () => dzSetMode("edit"));
 byId("dz-mode-probe").addEventListener("click", () => dzSetMode("probe"));
 byId("dz-allprobes").addEventListener("input", dzSchedule);
 byId("dz-clear").addEventListener("click", () => { dz = { nodes: [], edges: [], next: 1, style: dz.style }; dzSel = null; dzChanged(); });
+byId("dz-png").addEventListener("click", () => pngButton("#dz-svg", false, "system-design.png", [".handle"], "dz-msg"));
+byId("dz-png-t").addEventListener("click", () => pngButton("#dz-svg", true, "system-design-transparent.png", [".handle"], "dz-msg"));
 byId("dz-export").addEventListener("click", () => { const io = byId("dz-io"); io.hidden = !io.hidden; byId("dz-json").value = JSON.stringify(dzData()); });
 byId("dz-import").addEventListener("click", () => { try { dzLoad(JSON.parse(byId("dz-json").value)); dzSetStyleButtons(); dzChanged(); byId("dz-msg").textContent = "Design loaded. " + byId("dz-msg").textContent; } catch { byId("dz-msg").textContent = "That is not a valid design."; } });
 function dzData() { return { v: 1, style: dz.style, nodes: dz.nodes, edges: dz.edges, next: dz.next }; }
