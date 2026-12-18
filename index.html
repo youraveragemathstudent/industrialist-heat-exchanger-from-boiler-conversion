@@ -173,7 +173,7 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <h2 id="designer-title">System designer</h2>
       <span class="status muted">Drag machines on, draw pipes from an output port to an input port, probe any pipe</span>
     </div>
-    <p class="muted">Build any layout. The simulator settles every temperature and flow, loops included. Compressors set the flow (3 L/s pressurized each, drawing 30 L/s of plain gas), expanders turn 1 L/s pressurized into 10 L/s plain, and exchangers use the model above. Click a pipe in <b>Probe</b> mode to pin a reading to it; hover any pipe for its numbers.</p>
+    <p class="muted">Build any layout. The simulator settles every temperature and flow, loops included. Compressors set the flow (3 L/s pressurized each, drawing 30 L/s of plain gas), expanders turn 1 L/s pressurized into 10 L/s plain, and exchangers use the model above. Click a pipe in <b>Probe</b> mode to pin a reading to it; hover any pipe for its numbers. <b>Double-click a pipe</b> to add a draggable point to bend it (double-click the point to remove it).</p>
     <div class="dz-bar">
       <button type="button" class="sm" id="dz-mode-edit" aria-pressed="true">Edit</button>
       <button type="button" class="sm" id="dz-mode-probe" aria-pressed="false">Probe</button>
@@ -877,7 +877,7 @@ const DZ_PARAMS = {
 const DZ_ICONS = ["gas-compressor", "turbo-expander", "boiler-heat-exchanger-mode", "electric-radiator", "fluid-overflow-gate", "fluid-valve-control", "fluid-cold-bypass-pipe", "gold-fluid-storage-silo", "large-fluid-pipe-conversion", "large-fluid-pipe", "fluid-pipe-intersection", "large-fluid-valve-control", "gas-cryogenic-plant"];
 const RAD_K = { N: 9.62, H: 9.7951, He: 13.4872 };
 let dz = { nodes: [], edges: [], next: 1 };
-let dzSel = null, dzMode = "edit", dzSim = null, dzDrag = null, dzWire = null, dzRaf = 0, dzSpawn = 0;
+let dzLast = {}, dzSel = null, dzMode = "edit", dzSim = null, dzDrag = null, dzWire = null, dzRaf = 0, dzSpawn = 0;
 const dzNode = id => dz.nodes.find(n => n.id === id);
 const dzPort = (n, pid) => DZ_TYPES[n.type].ports.find(p => p[0] === pid);
 function dzAdd(type, x, y, p) {
@@ -1019,18 +1019,20 @@ function tempColor(t) {
 }
 const DIRV = { L: [-1, 0], R: [1, 0], T: [0, -1], B: [0, 1] };
 function dzPortXY(n, pid) { const p = dzPort(n, pid); return [n.x + p[2], n.y + p[3], p[4]]; }
-function dzPath(a, b, via) {  // a = [x,y,side], b = [x,y,side], via = optional [x,y] the pipe is dragged through
-  const d = Math.max(50, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2.5);
-  const va = DIRV[a[2]], vb = DIRV[b[2]];
-  if (via) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
-    const d1 = Math.max(40, Math.hypot(via[0] - a[0], via[1] - a[1]) / 2.5), d2 = Math.max(40, Math.hypot(b[0] - via[0], b[1] - via[1]) / 2.5);
-    const t1 = [a[0] + va[0] * d1, a[1] + va[1] * d1], t2 = [via[0] - ux * d1 * 0.9, via[1] - uy * d1 * 0.9];
-    const t3 = [via[0] + ux * d2 * 0.9, via[1] + uy * d2 * 0.9], t4 = [b[0] + vb[0] * d2, b[1] + vb[1] * d2];
-    return { d: "M" + a[0] + " " + a[1] + " C" + t1.join(" ") + " " + t2.join(" ") + " " + via.join(" ") + " C" + t3.join(" ") + " " + t4.join(" ") + " " + b[0] + " " + b[1], mid: via };
+function dzPath(a, b, vias) {  // a, b = [x,y,side]; vias = optional waypoints the pipe is dragged through
+  const va = DIRV[a[2]], vb = DIRV[b[2]], pts = [[a[0], a[1]]].concat(vias || [], [[b[0], b[1]]]), n = pts.length - 1;
+  const unit = (p, q) => { const dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+  let d = "M" + pts[0].join(" ");
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[i], p1 = pts[i + 1], len = Math.max(40, Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / 2.5);
+    const t0 = i === 0 ? va : unit(pts[i - 1], p1), c1 = [p0[0] + t0[0] * len, p0[1] + t0[1] * len];
+    const c2 = i === n - 1 ? [p1[0] + vb[0] * len, p1[1] + vb[1] * len] : (t => [p1[0] - t[0] * len, p1[1] - t[1] * len])(unit(p0, pts[i + 2]));
+    d += " C" + c1.join(" ") + " " + c2.join(" ") + " " + p1.join(" ");
   }
-  const c1 = [a[0] + va[0] * d, a[1] + va[1] * d], c2 = [b[0] + vb[0] * d, b[1] + vb[1] * d];
-  return { d: "M" + a[0] + " " + a[1] + " C" + c1.join(" ") + " " + c2.join(" ") + " " + b[0] + " " + b[1], mid: [(a[0] + 3 * c1[0] + 3 * c2[0] + b[0]) / 8, (a[1] + 3 * c1[1] + 3 * c2[1] + b[1]) / 8] };
+  let mid;
+  if (vias && vias.length) mid = vias[Math.floor((vias.length - 1) / 2)];
+  else { const dd = Math.max(50, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2.5), c1 = [a[0] + va[0] * dd, a[1] + va[1] * dd], c2 = [b[0] + vb[0] * dd, b[1] + vb[1] * dd]; mid = [(a[0] + 3 * c1[0] + 3 * c2[0] + b[0]) / 8, (a[1] + 3 * c1[1] + 3 * c2[1] + b[1]) / 8]; }
+  return { d, mid, pts };
 }
 function svgE(tag, attrs, text) { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; }
 const fluidName = s => s.fluid === "W" ? "water" : s.fluid ? gasLoop[s.fluid]?.name.toLowerCase() + (s.form === "press" ? " (pressurized)" : " (plain)") : "—";
@@ -1049,7 +1051,7 @@ function dzRender() {
   const pipes = svgE("g", {}), probes = svgE("g", {});
   for (const e of dz.edges) {
     const a = dzNode(e.from[0]), b = dzNode(e.to[0]); if (!a || !b) continue;
-    const pa = dzPortXY(a, e.from[1]), pb = dzPortXY(b, e.to[1]), P = dzPath(pa, pb, e.via), s = st[e.id];
+    const pa = dzPortXY(a, e.from[1]), pb = dzPortXY(b, e.to[1]), P = dzPath(pa, pb, e.vias), s = st[e.id];
     const g = svgE("g", { "data-kind": "edge", "data-edge": e.id });
     g.append(svgE("path", { d: P.d, class: "hit" }));
     const path = svgE("path", { d: P.d, class: "pipe" + (dzSel && dzSel.edge === e.id ? " sel" : ""), stroke: s.f > 1e-9 ? tempColor(s.T) : "#4a5560", "marker-end": "url(#dz-ar)" });
@@ -1080,10 +1082,11 @@ function dzRender() {
   }
   dzSvg.append(probes);
   if (dzMode === "edit") for (const e of dz.edges) {
-    const a = dzNode(e.from[0]), b = dzNode(e.to[0]); if (!a || !b) continue;
-    const P = dzPath(dzPortXY(a, e.from[1]), dzPortXY(b, e.to[1]), e.via), on = dzSel && dzSel.edge === e.id;
-    const h = svgE("circle", { cx: P.mid[0], cy: P.mid[1], r: on ? 7 : 5, class: "handle" + (on || e.via ? " on" : ""), "data-kind": "handle", "data-edge": e.id });
-    h.append(svgE("title", {}, "Drag to bend this pipe. Double-click to straighten.")); dzSvg.append(h);
+    const on = dzSel && dzSel.edge === e.id;
+    (e.vias || []).forEach((v, i) => {
+      const h = svgE("circle", { cx: v[0], cy: v[1], r: on ? 8 : 6, class: "handle on", "data-kind": "handle", "data-edge": e.id, "data-idx": i });
+      h.append(svgE("title", {}, "Drag to bend this pipe. Double-click to remove this point.")); dzSvg.append(h);
+    });
   }
   if (dzWire) { const a = dzWire.start, P = dzPath(dzWire.dir === "out" ? a : [dzWire.x, dzWire.y, "L"], dzWire.dir === "out" ? [dzWire.x, dzWire.y, "L"] : a); dzSvg.append(svgE("path", { d: P.d, fill: "none", stroke: "#cfd8df", "stroke-width": 2, "stroke-dasharray": "5 4", "pointer-events": "none" })); }
 }
@@ -1113,13 +1116,13 @@ function dzProps() {
       const p = document.createElement("p"); p.className = "muted"; p.textContent = dzText(s); box.append(p);
       const pb = document.createElement("button"); pb.type = "button"; pb.className = "sm"; pb.textContent = e.probe ? "Remove probe" : "Add probe"; pb.addEventListener("click", () => { e.probe = !e.probe; dzChanged(); }); box.append(pb);
       box.append(" ");
-      if (e.via) { const sb = document.createElement("button"); sb.type = "button"; sb.className = "sm"; sb.textContent = "Straighten"; sb.addEventListener("click", () => { delete e.via; dzChanged(); }); box.append(sb, " "); }
+      if (e.vias) { const sb = document.createElement("button"); sb.type = "button"; sb.className = "sm"; sb.textContent = "Straighten"; sb.addEventListener("click", () => { delete e.vias; dzChanged(); }); box.append(sb, " "); }
       const del = document.createElement("button"); del.type = "button"; del.className = "sm"; del.textContent = "Delete pipe"; del.addEventListener("click", () => dzDelete()); box.append(del);
       if (dzSim.edgeWarn[e.id]) addW(dzSim.edgeWarn[e.id]);
     }
   } else {
     title.textContent = "Nothing selected";
-    const p = document.createElement("p"); p.className = "muted"; p.textContent = "Click a machine to edit it, or a pipe to probe or delete it. Drag from a ring on one machine to a ring on another to draw a pipe (orange = output, blue = input).";
+    const p = document.createElement("p"); p.className = "muted"; p.textContent = "Click a machine to edit it, or a pipe to probe or delete it. Double-click a pipe to add a point you can drag to bend it. Drag from a ring on one machine to a ring on another to draw a pipe (orange = output, blue = input).";
     box.append(p);
     for (const n of dz.nodes) { const i = dzSim.info[n.id]; if (i.fault) addW(DZ_TYPES[n.type].name + ": " + i.fault); for (const w of i.warn) addW(DZ_TYPES[n.type].name + ": " + w); }
     for (const id in dzSim.edgeWarn) addW("Pipe: " + dzSim.edgeWarn[id]);
@@ -1141,16 +1144,29 @@ dzSvg.addEventListener("pointerdown", ev => {
   } else if (kind === "node") {
     const n = dzNode(t.dataset.node), [x, y] = dzXY(ev); dzSel = { node: n.id }; dzDrag = { id: n.id, dx: n.x - x, dy: n.y - y }; dzSvg.setPointerCapture(ev.pointerId); dzProps(); dzSchedule();
   } else if (kind === "handle") {
-    dzSel = { edge: t.dataset.edge }; dzDrag = { edge: t.dataset.edge }; dzSvg.setPointerCapture(ev.pointerId); dzProps(); dzSchedule(); ev.preventDefault();
+    const e = dz.edges.find(x => x.id === t.dataset.edge), idx = Number(t.dataset.idx), now = Date.now();
+    if (e && dzLast.kind === "handle" && dzLast.edge === e.id && dzLast.idx === idx && now - dzLast.t < 400) { e.vias.splice(idx, 1); if (!e.vias.length) delete e.vias; dzLast = {}; dzSel = { edge: e.id }; dzChanged(); return; }
+    dzLast = { kind: "handle", edge: t.dataset.edge, idx, t: now };
+    dzSel = { edge: t.dataset.edge }; dzDrag = { edge: t.dataset.edge, idx }; dzSvg.setPointerCapture(ev.pointerId); dzProps(); dzSchedule(); ev.preventDefault();
   } else if (kind === "edge") {
-    const e = dz.edges.find(x => x.id === t.dataset.edge); dzSel = { edge: t.dataset.edge };
+    const e = dz.edges.find(x => x.id === t.dataset.edge), now = Date.now(); dzSel = { edge: t.dataset.edge };
+    if (dzMode === "edit" && e && dzLast.kind === "edge" && dzLast.edge === e.id && now - dzLast.t < 400) {
+      dzLast = {};
+      const [x, y] = dzXY(ev), a = dzNode(e.from[0]), b = dzNode(e.to[0]), P = dzPath(dzPortXY(a, e.from[1]), dzPortXY(b, e.to[1]), e.vias), pt = [Math.round(x / 10) * 10, Math.round(y / 10) * 10];
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < P.pts.length - 1; i++) {  // insert after the chord nearest the click
+        const p = P.pts[i], q = P.pts[i + 1], dx = q[0] - p[0], dy = q[1] - p[1], l2 = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / l2)), dist = Math.hypot(x - (p[0] + u * dx), y - (p[1] + u * dy));
+        if (dist < bd) { bd = dist; best = i; }
+      }
+      e.vias = e.vias || []; e.vias.splice(best, 0, pt); dzChanged(); return;
+    }
+    dzLast = { kind: "edge", edge: t.dataset.edge, t: now };
     if (dzMode === "probe" && e) e.probe = !e.probe;
     dzChanged();
   } else { dzSel = null; dzProps(); dzSchedule(); }
 });
-dzSvg.addEventListener("dblclick", ev => { const t = ev.target.closest("[data-kind=handle]"); if (t) { const e = dz.edges.find(x => x.id === t.dataset.edge); if (e) { delete e.via; dzChanged(); } } });
 dzSvg.addEventListener("pointermove", ev => {
-  if (dzDrag && dzDrag.edge) { const e = dz.edges.find(x => x.id === dzDrag.edge), [x, y] = dzXY(ev); if (e) { e.via = [Math.round(x / 10) * 10, Math.round(y / 10) * 10]; dzSchedule(); } }
+  if (dzDrag && dzDrag.edge) { const e = dz.edges.find(x => x.id === dzDrag.edge), [x, y] = dzXY(ev); if (e && e.vias && e.vias[dzDrag.idx]) { e.vias[dzDrag.idx] = [Math.round(x / 10) * 10, Math.round(y / 10) * 10]; dzSchedule(); } }
   else if (dzDrag) { const n = dzNode(dzDrag.id), [x, y] = dzXY(ev); n.x = Math.max(60, Math.round((x + dzDrag.dx) / 10) * 10); n.y = Math.max(70, Math.round((y + dzDrag.dy) / 10) * 10); dzSchedule(); }
   else if (dzWire) { const [x, y] = dzXY(ev); dzWire.x = x; dzWire.y = y; dzSchedule(); }
 });
@@ -1179,7 +1195,7 @@ function dzLoad(d) {
   if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error("bad");
   const nodes = d.nodes.filter(n => DZ_TYPES[n.type] && Number.isFinite(n.x) && Number.isFinite(n.y)).map(n => ({ id: String(n.id), type: n.type, x: n.x, y: n.y, p: Object.assign({}, DZ_TYPES[n.type].p, n.p) }));
   const ids = new Set(nodes.map(n => n.id));
-  const edges = d.edges.filter(e => e && ids.has(e.from[0]) && ids.has(e.to[0])).map(e => { const o = { id: String(e.id), from: [e.from[0], e.from[1]], to: [e.to[0], e.to[1]], probe: !!e.probe }; if (Array.isArray(e.via) && e.via.length === 2 && e.via.every(Number.isFinite)) o.via = e.via; return o; });
+  const edges = d.edges.filter(e => e && ids.has(e.from[0]) && ids.has(e.to[0])).map(e => { const o = { id: String(e.id), from: [e.from[0], e.from[1]], to: [e.to[0], e.to[1]], probe: !!e.probe }; const vs = Array.isArray(e.vias) ? e.vias : (Array.isArray(e.via) ? [e.via] : []); const ok = vs.filter(v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)); if (ok.length) o.vias = ok; return o; });
   dz = { nodes, edges, next: Math.max(Number(d.next) || 1, nodes.length + edges.length + 1) }; dzSel = null;
 }
 function dzSave() { try { localStorage.setItem("hx-designer", JSON.stringify(dzData())); } catch {} }
@@ -1201,7 +1217,7 @@ function dzFromChain(custom) {
     if (j < L - 1) { dzConnect([r.exp.id, "out"], [rows[j + 1].reg.id, "inB"]); dzConnect([rows[j + 1].reg.id, "outB"], [r.comp.id, "in"]); }
   }
   const lastR = rows[L - 1], plant = dzAdd("plant", 1120, 270 + (L - 1) * 290, { outT: Number.isFinite(ret) ? ret : 18 });
-  dzConnect([lastR.exp.id, "out"], [plant.id, "in"], true); dzConnect([plant.id, "out"], [lastR.comp.id, "in"]); dz.edges[dz.edges.length - 1].via = [675, 270 + (L - 1) * 290 + 150];
+  dzConnect([lastR.exp.id, "out"], [plant.id, "in"], true); dzConnect([plant.id, "out"], [lastR.comp.id, "in"]); dz.edges[dz.edges.length - 1].vias = [[675, 270 + (L - 1) * 290 + 150]];
   dz.edges.find(e => e.from[0] === lastR.exp.id).probe = true;
   dzChanged(); byId("dz-msg").textContent = "Loaded your " + L + "-loop chain. " + byId("dz-msg").textContent;
 }
