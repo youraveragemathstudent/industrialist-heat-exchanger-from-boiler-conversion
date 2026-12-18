@@ -67,6 +67,12 @@ th:first-child { text-align:left; }
 .loop { margin-top:16px; }
 .loop-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; margin:12px 0; }
 .loop table { width:min(100%,520px); }
+.loop-out { display:grid; grid-template-columns:minmax(260px,420px) minmax(0,1fr); gap:18px; align-items:start; margin-top:8px; }
+@media (max-width:1000px) { .loop-out { grid-template-columns:1fr; } }
+#lp-diagram svg { width:100%; min-width:760px; height:auto; display:block; background:var(--well); border:1px solid var(--edge); border-radius:8px; }
+#lp-diagram text { fill:var(--text); font:12px system-ui,sans-serif; }
+#lp-diagram text.dim { fill:var(--muted); }
+#lp-diagram text.t { fill:#e7f9fa; font:600 11.5px ui-monospace,monospace; }
 [hidden] { display:none; }
 @media (max-width:1000px) {
   .row { grid-template-columns:minmax(0,1fr) minmax(100px,.72fr); }
@@ -334,11 +340,21 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <label>Heat picked up by cold gas (&deg;C rise)<input id="lp-load" type="number" step="any" min="0" value="0"></label>
     </div>
     <p id="lp-msg" class="status muted" aria-live="polite"></p>
-    <table id="lp-table">
-      <thead><tr><th scope="col">Point in the loop</th><th scope="col">Temp (&deg;C)</th></tr></thead>
-      <tbody id="lp-rows"></tbody>
-    </table>
-    <p id="lp-power" class="muted"></p>
+    <div class="loop-out">
+      <div>
+        <table id="lp-table">
+          <thead><tr><th scope="col">Point in the loop</th><th scope="col">Temp (&deg;C)</th></tr></thead>
+          <tbody id="lp-rows"></tbody>
+        </table>
+        <p id="lp-power" class="muted"></p>
+      </div>
+      <div>
+        <h3 style="margin:0 0 6px">Layout</h3>
+        <div class="legend"><span><i style="background:var(--hot)"></i>pressurized gas (hot to cold)</span><span><i style="background:var(--cold)"></i>cold exhaust and return</span></div>
+        <div class="btns"><button type="button" class="sm" id="lp-png">Save PNG</button> <button type="button" class="sm" id="lp-png-t">Save PNG (transparent)</button></div>
+        <div class="scroll" id="lp-diagram"></div>
+      </div>
+    </div>
   </section>
 </main>
 <script>
@@ -605,12 +621,34 @@ function solveLoop(g, flow, k, cool, load) {
   }
   return Object.assign({ note: "Stopped before fully settling." }, last);
 }
+function drawLoop(r, g, n, m, k, flow) {
+  const names = { N: "Nitrogen", H: "Hydrogen", He: "Helium" }, T = v => v.toFixed(1) + " °C";
+  const CW = 190, X0 = 110, colX = c => X0 + c * CW, W = colX(3) + 130, H = 350, cy = 134, hy = cy - 14, ly = 312;
+  const svg = svgEl("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Layout of one " + names[g] + " loop" });
+  const defs = svgEl("defs", {});
+  for (const [id, col] of [["ah", "#ffab7d"], ["ac", "#78dbe1"]]) { const mk = svgEl("marker", { id, viewBox: "0 0 10 10", refX: 8, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }); mk.append(svgEl("path", { d: "M0 0L10 5L0 10z", fill: col })); defs.append(mk); }
+  svg.append(defs);
+  const line = (pts, cold) => svg.append(svgEl("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: cold ? "#78dbe1" : "#ffab7d", "stroke-width": 3, "stroke-linejoin": "round", "marker-end": "url(#" + (cold ? "ac" : "ah") + ")" }));
+  const icon = (name, cx, y, size) => svg.append(svgEl("image", { href: ICONS[name], x: cx - size / 2, y: y - size / 2, width: size, height: size, preserveAspectRatio: "xMidYMid meet" }));
+  const text = (x, y, s, cls) => { const t = svgEl("text", { x, y, "text-anchor": "middle" }, s); if (cls) t.setAttribute("class", cls); svg.append(t); };
+  text(14, 22, names[g] + " loop · " + flow.toFixed(0) + " L/s pressurized, " + (10 * flow).toFixed(0) + " L/s plain", "dim"); svg.lastChild.setAttribute("text-anchor", "start");
+  icon("gas-compressor", colX(0), cy, 96); text(colX(0), 44, n + "× compressors"); text(colX(0), 62, "in " + T(r.t1) + " → out " + T(r.t2), "t");
+  icon("boiler-heat-exchanger-mode", colX(1), cy, 96); text(colX(1), 44, "Water cooler"); text(colX(1), 62, "→ " + T(r.th), "t");
+  icon("boiler-heat-exchanger-mode", colX(2), cy, 96); text(colX(2), 44, k + "× regen exchangers"); text(colX(2), 62, "→ " + T(r.t3), "t");
+  icon("turbo-expander", colX(3), cy, 96); text(colX(3), 44, m + "× turbo expander"); text(colX(3), 62, "out " + T(r.t4), "t");
+  for (let c = 0; c < 3; c++) line([[colX(c) + 52, hy], [colX(c + 1) - 52, hy]], false);
+  const xv = colX(3) + 70;
+  line([[colX(3) + 52, cy + 14], [xv, cy + 14], [xv, 272], [colX(2) + 14, 272], [colX(2) + 14, cy + 52]], true);
+  line([[colX(2) - 14, cy + 52], [colX(2) - 14, ly], [26, ly], [26, cy + 14], [colX(0) - 52, cy + 14]], true);
+  text(colX(1), ly - 8, "cold gas back to the compressors: " + T(r.t5), "dim");
+  byId("lp-diagram").replaceChildren(svg);
+}
 function renderLoop() {
   const g = byId("lp-gas").value, G = gasLoop[g];
   const n = byId("lp-n").valueAsNumber, m = byId("lp-m").valueAsNumber, k = byId("lp-k").valueAsNumber;
   const cool = byId("lp-cool").valueAsNumber, load = byId("lp-load").valueAsNumber || 0;
   const msg = byId("lp-msg"), rows = byId("lp-rows"), power = byId("lp-power");
-  rows.replaceChildren(); power.textContent = "";
+  rows.replaceChildren(); power.textContent = ""; byId("lp-diagram").replaceChildren();
   if (![n, m, k, cool].every(Number.isFinite) || n < 1 || m < 1 || k < 1) { msg.textContent = "Enter whole numbers (at least 1) and a cooler temperature."; return; }
   const flow = Math.min(3 * n, 12 * m);
   const notes = [];
@@ -632,10 +670,10 @@ function renderLoop() {
   msg.textContent = notes.join(" ");
   const cp = n * G.pc, er = m * G.pe;
   const fmt = v => (v / 1e6).toFixed(2) + "M";
+  drawLoop(r, g, n, m, k, flow);
   power.textContent = "Nominal power at 18 °C inlet: compressors " + fmt(cp) + " MF/s, expander refund " + fmt(er) + " MF/s, net " + fmt(cp - er) + " MF/s (draw is higher when the compressor inlet is warmer).";
 }
 for (const id of ["lp-gas", "lp-n", "lp-m", "lp-k", "lp-cool", "lp-load"]) byId(id).addEventListener("input", renderLoop);
-renderLoop();
 
 // ---- Loop calculator (chained loops) ----
 // Loop 1: compressor -> water cooler -> regenerative exchangers -> expander.
@@ -854,6 +892,9 @@ function renderChain() {
   note("Compressor and expander curves are community fits; only the exchanger model was validated against our own runs.");
   drawChain(out.res, ks, ret);
 }
+byId("lp-png").addEventListener("click", () => pngButton("#lp-diagram svg", false, "single-loop.png", [], "lp-msg"));
+byId("lp-png-t").addEventListener("click", () => pngButton("#lp-diagram svg", true, "single-loop-transparent.png", [], "lp-msg"));
+renderLoop();
 byId("ch-png").addEventListener("click", () => pngButton("#ch-diagram svg", false, "chained-loops.png", [], "ch-msg"));
 byId("ch-png-t").addEventListener("click", () => pngButton("#ch-diagram svg", true, "chained-loops-transparent.png", [], "ch-msg"));
 byId("ch-add").addEventListener("click", () => { if (chainState.gases.length < 12) { chainState.gases.push(chainState.gases[chainState.gases.length - 1]); chainState.ks.push(chainState.ks[chainState.ks.length - 1] || 8); buildChainRows(); renderChain(); } });
