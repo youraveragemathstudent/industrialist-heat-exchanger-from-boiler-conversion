@@ -230,7 +230,7 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <label>Target temperature at the plant (&deg;C)<input id="lc-target" type="number" step="any" value="-190"></label>
       <label>Cold gas flow needed (L/s)<input id="lc-flow" type="number" step="any" min="1" value="120"></label>
       <label>Max regenerative exchangers per loop<input id="lc-kmax" type="number" min="1" step="1" value="4"></label>
-      <label>Share of the expander output sent to the plant (%)<input id="lc-share" type="number" step="any" min="1" max="100" value="100"></label>
+      <label>Share of the cold gas sent to the plant (%)<input id="lc-share" type="number" step="any" min="1" max="100" value="100"></label>
       <label>Heat the plant adds to the gas (&deg;C rise)<input id="lc-rise" type="number" step="any" min="0" value="0"></label>
     </div>
     <p id="lc-count" class="lc-count" aria-live="polite"></p>
@@ -583,8 +583,8 @@ function exchange(hotC, coldC, u, th, tc) {
 // Loop 1: compressor -> water cooler -> regenerative exchangers -> expander.
 // Loop i > 1 adds a pre-cooler after its water cooler, cooled by loop i-1's cold gas, which then
 // returns through loop i-1's own regenerative exchangers. Every loop has the same hardware.
-function solveCascade(g, F, k, L, cool, rise, share) {
-  rise = rise || 0; share = share === undefined ? 1 : share;
+function solveCascade(g, F, k, L, cool, rise) {
+  rise = rise || 0;
   const G = gasLoop[g], Cp = F * G.cp, Cg = 10 * F * G.cg, u = U * k;
   const t1 = Array(L).fill(cool), t4 = Array(L).fill(-100), pre = Array(L).fill(cool), out = [];
   for (let it = 0; it < 20000; it++) {
@@ -595,10 +595,7 @@ function solveCascade(g, F, k, L, cool, rise, share) {
       const th = Math.min(t2, cool);
       let cooled = th;
       if (i > 0) { const [h, c] = exchange(Cp, Cg, u, th, t4[i - 1]); cooled = h; pre[i] = c; }
-      let t3, t5;
-      if (i < L - 1) [t3, t5] = exchange(Cp, Cg, u, cooled, pre[i + 1]);
-      else if (share >= 0.9999) [t3, t5] = exchange(Cp, Cg, u, cooled, t4[i] + rise);  // all of it goes plant -> regen
-      else { let r5; [t3, r5] = exchange(Cp, Cg * (1 - share), u, cooled, t4[i]); t5 = (1 - share) * r5 + share * (t4[i] + rise); }  // split: share to the plant, the rest through the regen
+      const [t3, t5] = exchange(Cp, Cg, u, cooled, i < L - 1 ? pre[i + 1] : t4[i] + rise);
       const t4n = expanderOut(g, t3);
       change = Math.max(change, Math.abs(t4n - t4[i]), Math.abs(t5 - t1[i]));
       t4[i] = t4n; t1[i] = t5;
@@ -643,26 +640,21 @@ function drawCalc(stages, g, n, m, k, F, Q, rise, share) {
       // ...and leaves it on the way back to this loop's regen
       line([[colX(2) - 14, ncy + 52], [colX(2) - 14, lane2], [xm, lane2], [xm, top + 206], [colX(3) + 14, top + 206], [colX(3) + 14, cy + 52]], true);
     } else {
-      const split = share < 0.9999, vx = colX(4) + 106, px = colX(5);
-      svg.append(svgEl("image", { href: ICONS["gas-cryogenic-plant"], x: px - 50, y: cy - 50, width: 100, height: 100, preserveAspectRatio: "xMidYMid meet" }));
-      text(px, top + 32, "Gas Cryogenic Plant"); text(px, top + 50, "gets " + T(st.t4) + " · " + (Q * Math.min(1, share)).toFixed(Q % 1 ? 1 : 0) + " L/s", "t");
+      const split = share < 0.9999, vx = colX(4) + 106;
       if (split) {
-        // Valve Control splits the expander's output: bypass output to the plant, straight output to the regen exchangers
         line([[colX(4) + 52, cy + 14], [vx - 22, cy + 14]], true);
         icon("fluid-valve-control", vx, cy + 14, 40, inside("expander", 1, 0, 0, "Valve Control"));
-        line([[vx + 22, cy + 14], [px - 56, cy + 14]], true);
-        line([[vx, cy + 36], [vx, top + 206], [colX(3) + 14, top + 206], [colX(3) + 14, cy + 52]], true);
+        line([[vx + 22, cy + 14], [colX(5) - 56, cy + 14]], true);
+        line([[vx, cy + 36], [vx, top + 206]], true);
         text(vx - 14, cy + 66, "Valve Control: " + fmtPct(share * 100) + "% to plant", "dim", "end");
-        text(vx - 14, cy + 82, (Q * (1 - share)).toFixed(Q % 1 ? 1 : 0) + " L/s to the regen exchangers", "dim", "end");
-        // the plant's gas goes straight back to the compressors, joining the regen return
-        line([[px, cy + 52], [px, top + 258], [xr, top + 258], [xr, laneR]], true);
-        text(px + 10, top + 224, "plant returns " + T(st.t4 + rise), "dim", "start");
-      } else {
-        line([[colX(4) + 52, cy + 14], [px - 56, cy + 14]], true);
-        // all of it goes to the plant, which returns it through this loop's regen exchangers
-        line([[px, cy + 52], [px, top + 206], [colX(3) + 14, top + 206], [colX(3) + 14, cy + 52]], true);
-        text(px + 10, top + 224, "plant returns " + T(st.t4 + rise), "dim", "start");
-      }
+        text(vx - 14, cy + 82, (F * 10 - Q).toFixed(1) + " L/s skips the plant", "dim", "end");
+      } else line([[colX(4) + 52, cy + 14], [colX(5) - 56, cy + 14]], true);
+      svg.append(svgEl("image", { href: ICONS["gas-cryogenic-plant"], x: colX(5) - 50, y: cy - 50, width: 100, height: 100, preserveAspectRatio: "xMidYMid meet" }));
+      text(colX(5), top + 32, "Gas Cryogenic Plant"); text(colX(5), top + 50, "gets " + T(st.t4) + " · " + Q.toFixed(Q % 1 ? 1 : 0) + " L/s", "t");
+      // the plant returns its gas through this loop's regen exchangers, then to the compressors
+      const px = colX(5);
+      line([[px, cy + 52], [px, top + 206], [colX(3) + 14, top + 206], [colX(3) + 14, cy + 52]], true);
+      text(px + 50, top + 224, "plant returns " + T(st.t4 + rise), "dim", "end"); if (split) text(px + 50, top + 240, "mixed with the rest: " + T(st.t4 + rise * share), "dim", "end");
     }
   }
   byId("lc-diagram").replaceChildren(svg);
@@ -674,7 +666,7 @@ function renderCalc() {
   count.textContent = ""; list.replaceChildren(); byId("lc-diagram").replaceChildren(); byId("lc-detail").hidden = true;
   if (![target, Q, kmax].every(Number.isFinite) || Q <= 0 || kmax < 1) { msg.textContent = "Enter a target, a flow above 0 and at least 1 exchanger."; return; }
   if (target <= G.floorOut) { msg.textContent = G.name + " can't be expanded below " + G.floorIn + " °C; pick a target above that."; return; }
-  const F = Q / 10;  // pressurized flow; the expander makes 10x that as plain gas
+  const F = Q / 10 / share;  // pressurized flow; the expander makes 10x that as plain gas, and the plant takes Q of it
   const pMax = { N: 86.54, H: 88.09, He: 121.32 }[g];
   const n = Math.ceil(F / 3), m = Math.ceil(F / 12);
   const kmin = Math.max(1, Math.ceil(Q / 360), Math.ceil(F / pMax));
@@ -683,7 +675,7 @@ function renderCalc() {
   let found = null, best = null;
   for (let L = 1; L <= maxLoops && !found; L++) {
     for (let k = kmin; k <= kmax; k++) {
-      const r = solveCascade(g, F, k, L, 18, rise, share);
+      const r = solveCascade(g, F, k, L, 18, rise * share);
       if (r.fail) continue;
       const t = r.stages[L - 1].t4;
       if (!best || t < best.t - 0.1) best = { L, k, r, t };  // extra loops that gain < 0.1 °C don't count
