@@ -819,9 +819,7 @@ function drawChain(res, ks, ret) {
       const lane2 = nextTop + 256, xr = LEFT + 12 + 10 * (L - 2 - j);
       line([[colX(2) - 14, nextTop + 112 + 52], [colX(2) - 14, lane2], [xr, lane2], [xr, cy + 14], [colX(0) - 52, cy + 14]], true);
           } else {
-      line([[colX(3) + 52, cy + 14], [colX(4) - 40, cy + 14]], true);
-      icon("fluid-cold-bypass-pipe", colX(4), cy + 14, 80); text(colX(4), top + 32, "Cold Bypass Pipe");
-      line([[colX(4) + 40, cy + 14], [colX(5) - 56, cy + 14]], true);
+      line([[colX(3) + 52, cy + 14], [colX(5) - 56, cy + 14]], true);
       icon("gas-cryogenic-plant", colX(5), cy, 100); text(colX(5), top + 32, "Gas Cryogenic Plant"); text(colX(5), top + 50, "gets " + T(r.t4), "t");
       // plant return
       line([[colX(5) + 56, cy + 52], [colX(5) + 56, top + 266], [LEFT + 2, top + 266], [LEFT + 2, cy + 14], [colX(0) - 52, cy + 14]], true);
