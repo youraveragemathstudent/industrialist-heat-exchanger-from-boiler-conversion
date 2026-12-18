@@ -95,6 +95,8 @@ button.sm:hover { border-color:var(--cold); }
 .legend { display:flex; gap:18px; flex-wrap:wrap; font-size:.82rem; color:var(--muted); margin:8px 0 0; }
 .legend i { display:inline-block; width:22px; height:3px; vertical-align:middle; margin-right:6px; border-radius:2px; }
 .designer { margin-top:16px; }
+.seg { display:inline-flex; gap:6px; align-items:center; }
+button.sm:disabled { opacity:.4; cursor:default; }
 .dz-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
 button.sm[aria-pressed="true"] { border-color:var(--cold); color:var(--cold); background:#14282d; }
 label.inline { display:flex; gap:6px; align-items:center; white-space:nowrap; }
@@ -173,8 +175,11 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <h2 id="designer-title">System designer</h2>
       <span class="status muted">Drag machines on, draw pipes from an output port to an input port, probe any pipe</span>
     </div>
-    <p class="muted">Build any layout. The simulator settles every temperature and flow, loops included. Compressors set the flow (3 L/s pressurized each, drawing 30 L/s of plain gas), expanders turn 1 L/s pressurized into 10 L/s plain, and exchangers use the model above. Click a pipe in <b>Probe</b> mode to pin a reading to it; hover any pipe for its numbers. <b>Double-click a pipe</b> to add a draggable point to bend it (double-click the point to remove it).</p>
+    <p class="muted">Build any layout. The simulator settles every temperature and flow, loops included. Compressors set the flow (3 L/s pressurized each, drawing 30 L/s of plain gas), expanders turn 1 L/s pressurized into 10 L/s plain, and exchangers use the model above. Click a pipe in <b>Probe</b> mode to pin a reading to it; hover any pipe for its numbers. <b>Double-click a pipe</b> to add a draggable point to bend it (double-click the point to remove it). <b>Right-angle</b> pipes turn only at 90°, with each point as a corner. Undo and redo cover every edit (Ctrl+Z, Ctrl+Shift+Z).</p>
     <div class="dz-bar">
+      <button type="button" class="sm" id="dz-undo" title="Undo (Ctrl+Z)" disabled>&larr; Undo</button>
+      <button type="button" class="sm" id="dz-redo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>Redo &rarr;</button>
+      <span class="seg" role="group" aria-label="Pipe style"><span class="muted">Pipes:</span> <button type="button" class="sm" id="dz-style-curve" aria-pressed="true">Curved</button> <button type="button" class="sm" id="dz-style-ortho" aria-pressed="false" title="Every bend is 90°; each circle you add is a corner">Right-angle</button></span>
       <button type="button" class="sm" id="dz-mode-edit" aria-pressed="true">Edit</button>
       <button type="button" class="sm" id="dz-mode-probe" aria-pressed="false">Probe</button>
       <label class="inline"><input type="checkbox" id="dz-allprobes"> Show all probes</label>
@@ -876,7 +881,7 @@ const DZ_PARAMS = {
 };
 const DZ_ICONS = ["gas-compressor", "turbo-expander", "boiler-heat-exchanger-mode", "electric-radiator", "fluid-overflow-gate", "fluid-valve-control", "fluid-cold-bypass-pipe", "gold-fluid-storage-silo", "large-fluid-pipe-conversion", "large-fluid-pipe", "fluid-pipe-intersection", "large-fluid-valve-control", "gas-cryogenic-plant"];
 const RAD_K = { N: 9.62, H: 9.7951, He: 13.4872 };
-let dz = { nodes: [], edges: [], next: 1 };
+let dz = { nodes: [], edges: [], next: 1, style: "curve" };
 let dzLast = {}, dzSel = null, dzMode = "edit", dzSim = null, dzDrag = null, dzWire = null, dzRaf = 0, dzSpawn = 0;
 const dzNode = id => dz.nodes.find(n => n.id === id);
 const dzPort = (n, pid) => DZ_TYPES[n.type].ports.find(p => p[0] === pid);
@@ -1019,7 +1024,47 @@ function tempColor(t) {
 }
 const DIRV = { L: [-1, 0], R: [1, 0], T: [0, -1], B: [0, 1] };
 function dzPortXY(n, pid) { const p = dzPort(n, pid); return [n.x + p[2], n.y + p[3], p[4]]; }
+function dzElbows(cur, t, f, l) {
+  if (cur[0] === t[0] || cur[1] === t[1]) return [];
+  if (f === "h" && l === "h") { const xm = Math.round((cur[0] + t[0]) / 20) * 10; return [[xm, cur[1]], [xm, t[1]]]; }
+  if (f === "v" && l === "v") { const ym = Math.round((cur[1] + t[1]) / 20) * 10; return [[cur[0], ym], [t[0], ym]]; }
+  if (f === "h") return [[t[0], cur[1]]];
+  return [[cur[0], t[1]]];
+}
+function dzOrthoPath(a, b, vias) {  // every bend is 90°; each circle you add is a corner
+  const A = DIRV[a[2]], B = DIRV[b[2]], S = 18;
+  const sa = [a[0] + A[0] * S, a[1] + A[1] * S], sb = [b[0] + B[0] * S, b[1] + B[1] * S];
+  const targets = (vias || []).concat([sb]), perp = ax => ax === "h" ? "v" : "h", bAxis = B[0] !== 0 ? "h" : "v";
+  const pts = [[a[0], a[1]], sa], seg = [-1, 0];
+  let cur = sa, prev = A[0] !== 0 ? "h" : "v";
+  targets.forEach((t, k) => {
+    const last = k === targets.length - 1;
+    for (const p of dzElbows(cur, t, perp(prev), last ? perp(bAxis) : null).concat([t])) {
+      const q = pts[pts.length - 1]; if (p[0] === q[0] && p[1] === q[1]) continue;
+      pts.push(p); seg.push(k);
+    }
+    cur = t;
+    const n = pts.length; if (n > 1) prev = pts[n - 1][1] === pts[n - 2][1] ? "h" : "v";
+  });
+  if (pts[pts.length - 1][0] !== b[0] || pts[pts.length - 1][1] !== b[1]) { pts.push([b[0], b[1]]); seg.push(targets.length - 1); }
+  let d = "M" + pts[0].join(" ");
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i], q = pts[i - 1], r = pts[i + 1], d1 = Math.hypot(p[0] - q[0], p[1] - q[1]), d2 = Math.hypot(r[0] - p[0], r[1] - p[1]), rr = Math.min(10, d1 / 2, d2 / 2);
+    if ((p[0] - q[0]) * (r[1] - p[1]) - (p[1] - q[1]) * (r[0] - p[0]) === 0) { d += " L" + p.join(" "); continue; }
+    d += " L" + [p[0] - (p[0] - q[0]) / d1 * rr, p[1] - (p[1] - q[1]) / d1 * rr].join(" ") + " Q" + p.join(" ") + " " + [p[0] + (r[0] - p[0]) / d2 * rr, p[1] + (r[1] - p[1]) / d2 * rr].join(" ");
+  }
+  d += " L" + pts[pts.length - 1].join(" ");
+  let mid;
+  if (vias && vias.length) mid = vias[Math.floor((vias.length - 1) / 2)];
+  else {
+    let tot = 0; for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    let acc = tot / 2; mid = pts[0];
+    for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (acc <= l) { mid = [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * acc / (l || 1), pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * acc / (l || 1)]; break; } acc -= l; }
+  }
+  return { d, mid, pts, seg };
+}
 function dzPath(a, b, vias) {  // a, b = [x,y,side]; vias = optional waypoints the pipe is dragged through
+  if (dz.style === "ortho") return dzOrthoPath(a, b, vias);
   const va = DIRV[a[2]], vb = DIRV[b[2]], pts = [[a[0], a[1]]].concat(vias || [], [[b[0], b[1]]]), n = pts.length - 1;
   const unit = (p, q) => { const dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
   let d = "M" + pts[0].join(" ");
@@ -1032,7 +1077,7 @@ function dzPath(a, b, vias) {  // a, b = [x,y,side]; vias = optional waypoints t
   let mid;
   if (vias && vias.length) mid = vias[Math.floor((vias.length - 1) / 2)];
   else { const dd = Math.max(50, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2.5), c1 = [a[0] + va[0] * dd, a[1] + va[1] * dd], c2 = [b[0] + vb[0] * dd, b[1] + vb[1] * dd]; mid = [(a[0] + 3 * c1[0] + 3 * c2[0] + b[0]) / 8, (a[1] + 3 * c1[1] + 3 * c2[1] + b[1]) / 8]; }
-  return { d, mid, pts };
+  return { d, mid, pts, seg: [-1].concat(pts.slice(1).map((_, i) => i)) };
 }
 function svgE(tag, attrs, text) { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; }
 const fluidName = s => s.fluid === "W" ? "water" : s.fluid ? gasLoop[s.fluid]?.name.toLowerCase() + (s.form === "press" ? " (pressurized)" : " (plain)") : "—";
@@ -1091,7 +1136,21 @@ function dzRender() {
   if (dzWire) { const a = dzWire.start, P = dzPath(dzWire.dir === "out" ? a : [dzWire.x, dzWire.y, "L"], dzWire.dir === "out" ? [dzWire.x, dzWire.y, "L"] : a); dzSvg.append(svgE("path", { d: P.d, fill: "none", stroke: "#cfd8df", "stroke-width": 2, "stroke-dasharray": "5 4", "pointer-events": "none" })); }
 }
 function dzSchedule() { if (!dzRaf) dzRaf = requestAnimationFrame(dzRender); }
-function dzChanged() {
+let dzHist = [], dzPos = -1, dzHistT = 0;
+function dzHistButtons() { byId("dz-undo").disabled = dzPos <= 0; byId("dz-redo").disabled = dzPos >= dzHist.length - 1; }
+function dzCommit(coalesce) {
+  const snap = JSON.stringify(dzData()); if (dzHist[dzPos] === snap) return;
+  const now = Date.now(); dzHist = dzHist.slice(0, dzPos + 1);
+  if (coalesce && dzPos > 0 && now - dzHistT < 700) dzHist[dzPos] = snap; else { dzHist.push(snap); dzPos++; }
+  if (dzHist.length > 150) { dzHist.shift(); dzPos--; }
+  dzHistT = now; dzHistButtons();
+}
+function dzStep(d) {
+  const to = dzPos + d; if (to < 0 || to >= dzHist.length) return;
+  dzPos = to; dzLoad(JSON.parse(dzHist[dzPos])); dzSetStyleButtons(); dzChanged(false, true); dzHistButtons();
+}
+function dzChanged(coalesce, restored) {
+  if (!restored) dzCommit(coalesce);
   dzSim = dzSimulate(); dzSchedule(); dzProps(); dzSave();
   const s = dzSim, nw = dz.nodes.reduce((a, n) => a + s.info[n.id].warn.length + (s.info[n.id].fault ? 1 : 0), 0) + Object.keys(s.edgeWarn).length;
   byId("dz-msg").textContent = dz.nodes.length ? (s.settled ? "Settled in " + s.it + " passes. " : "Not fully settled after " + s.it + " passes. ") + (nw ? nw + " warning(s)." : "No warnings.") : "Add machines from the list on the left.";
@@ -1105,7 +1164,7 @@ function dzProps() {
     for (const [key, label, kind, opts] of DZ_PARAMS[n.type] || []) {
       const l = document.createElement("label"); l.append(label); let inp;
       if (kind === "sel") { inp = document.createElement("select"); for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } inp.value = n.p[key]; inp.addEventListener("input", () => { n.p[key] = inp.value; dzChanged(); }); }
-      else { inp = document.createElement("input"); inp.type = "number"; inp.step = "any"; inp.value = n.p[key]; inp.addEventListener("input", () => { const v = inp.valueAsNumber; if (Number.isFinite(v)) { n.p[key] = key === "count" ? Math.max(1, Math.round(v)) : v; dzChanged(); } }); }
+      else { inp = document.createElement("input"); inp.type = "number"; inp.step = "any"; inp.value = n.p[key]; inp.addEventListener("input", () => { const v = inp.valueAsNumber; if (Number.isFinite(v)) { n.p[key] = key === "count" ? Math.max(1, Math.round(v)) : v; dzChanged(true); } }); }
       l.append(inp); box.append(l);
     }
     const del = document.createElement("button"); del.type = "button"; del.className = "sm"; del.textContent = "Delete machine"; del.addEventListener("click", () => dzDelete()); box.append(del);
@@ -1153,12 +1212,12 @@ dzSvg.addEventListener("pointerdown", ev => {
     if (dzMode === "edit" && e && dzLast.kind === "edge" && dzLast.edge === e.id && now - dzLast.t < 400) {
       dzLast = {};
       const [x, y] = dzXY(ev), a = dzNode(e.from[0]), b = dzNode(e.to[0]), P = dzPath(dzPortXY(a, e.from[1]), dzPortXY(b, e.to[1]), e.vias), pt = [Math.round(x / 10) * 10, Math.round(y / 10) * 10];
-      let best = 0, bd = Infinity;
-      for (let i = 0; i < P.pts.length - 1; i++) {  // insert after the chord nearest the click
-        const p = P.pts[i], q = P.pts[i + 1], dx = q[0] - p[0], dy = q[1] - p[1], l2 = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / l2)), dist = Math.hypot(x - (p[0] + u * dx), y - (p[1] + u * dy));
-        if (dist < bd) { bd = dist; best = i; }
+      let best = 0, bd = Infinity, proj = pt;
+      for (let i = 0; i < P.pts.length - 1; i++) {  // nearest stretch of the drawn pipe
+        const p = P.pts[i], q = P.pts[i + 1], dx = q[0] - p[0], dy = q[1] - p[1], l2 = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / l2)), px = p[0] + u * dx, py = p[1] + u * dy, dist = Math.hypot(x - px, y - py);
+        if (dist < bd) { bd = dist; best = P.seg[i + 1]; proj = dz.style === "ortho" ? [dx === 0 ? p[0] : Math.round(px / 10) * 10, dy === 0 ? p[1] : Math.round(py / 10) * 10] : pt; }
       }
-      e.vias = e.vias || []; e.vias.splice(best, 0, pt); dzChanged(); return;
+      e.vias = e.vias || []; e.vias.splice(best, 0, proj); dzChanged(); return;
     }
     dzLast = { kind: "edge", edge: t.dataset.edge, t: now };
     if (dzMode === "probe" && e) e.probe = !e.probe;
@@ -1171,7 +1230,7 @@ dzSvg.addEventListener("pointermove", ev => {
   else if (dzWire) { const [x, y] = dzXY(ev); dzWire.x = x; dzWire.y = y; dzSchedule(); }
 });
 dzSvg.addEventListener("pointerup", ev => {
-  if (dzDrag) { dzDrag = null; dzSave(); }
+  if (dzDrag) { dzDrag = null; dzSave(); dzCommit(); }
   if (dzWire) {
     const w = dzWire; dzWire = null;
     const el = document.elementFromPoint(ev.clientX, ev.clientY), tgt = el && el.closest && el.closest("[data-kind=port]");
@@ -1182,26 +1241,35 @@ dzSvg.addEventListener("pointerup", ev => {
     dzSchedule();
   }
 });
-document.addEventListener("keydown", ev => { if ((ev.key === "Delete" || ev.key === "Backspace") && dzSel && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { ev.preventDefault(); dzDelete(); } });
+document.addEventListener("keydown", ev => {
+  if ((ev.ctrlKey || ev.metaKey) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
+    const k = ev.key.toLowerCase();
+    if (k === "z") { ev.preventDefault(); dzStep(ev.shiftKey ? 1 : -1); return; }
+    if (k === "y") { ev.preventDefault(); dzStep(1); return; }
+  } if ((ev.key === "Delete" || ev.key === "Backspace") && dzSel && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { ev.preventDefault(); dzDelete(); } });
 function dzSetMode(m) { dzMode = m; byId("dz-mode-edit").setAttribute("aria-pressed", m === "edit"); byId("dz-mode-probe").setAttribute("aria-pressed", m === "probe"); }
+function dzSetStyleButtons() { byId("dz-style-curve").setAttribute("aria-pressed", dz.style !== "ortho"); byId("dz-style-ortho").setAttribute("aria-pressed", dz.style === "ortho"); }
+byId("dz-undo").addEventListener("click", () => dzStep(-1));
+byId("dz-redo").addEventListener("click", () => dzStep(1));
+for (const st of ["curve", "ortho"]) byId("dz-style-" + st).addEventListener("click", () => { if (dz.style !== st) { dz.style = st; dzSetStyleButtons(); dzChanged(); } });
 byId("dz-mode-edit").addEventListener("click", () => dzSetMode("edit"));
 byId("dz-mode-probe").addEventListener("click", () => dzSetMode("probe"));
 byId("dz-allprobes").addEventListener("input", dzSchedule);
-byId("dz-clear").addEventListener("click", () => { dz = { nodes: [], edges: [], next: 1 }; dzSel = null; dzChanged(); });
+byId("dz-clear").addEventListener("click", () => { dz = { nodes: [], edges: [], next: 1, style: dz.style }; dzSel = null; dzChanged(); });
 byId("dz-export").addEventListener("click", () => { const io = byId("dz-io"); io.hidden = !io.hidden; byId("dz-json").value = JSON.stringify(dzData()); });
-byId("dz-import").addEventListener("click", () => { try { dzLoad(JSON.parse(byId("dz-json").value)); byId("dz-msg").textContent = "Design loaded."; dzChanged(); } catch { byId("dz-msg").textContent = "That is not a valid design."; } });
-function dzData() { return { v: 1, nodes: dz.nodes, edges: dz.edges, next: dz.next }; }
+byId("dz-import").addEventListener("click", () => { try { dzLoad(JSON.parse(byId("dz-json").value)); dzSetStyleButtons(); dzChanged(); byId("dz-msg").textContent = "Design loaded. " + byId("dz-msg").textContent; } catch { byId("dz-msg").textContent = "That is not a valid design."; } });
+function dzData() { return { v: 1, style: dz.style, nodes: dz.nodes, edges: dz.edges, next: dz.next }; }
 function dzLoad(d) {
   if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error("bad");
   const nodes = d.nodes.filter(n => DZ_TYPES[n.type] && Number.isFinite(n.x) && Number.isFinite(n.y)).map(n => ({ id: String(n.id), type: n.type, x: n.x, y: n.y, p: Object.assign({}, DZ_TYPES[n.type].p, n.p) }));
   const ids = new Set(nodes.map(n => n.id));
   const edges = d.edges.filter(e => e && ids.has(e.from[0]) && ids.has(e.to[0])).map(e => { const o = { id: String(e.id), from: [e.from[0], e.from[1]], to: [e.to[0], e.to[1]], probe: !!e.probe }; const vs = Array.isArray(e.vias) ? e.vias : (Array.isArray(e.via) ? [e.via] : []); const ok = vs.filter(v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)); if (ok.length) o.vias = ok; return o; });
-  dz = { nodes, edges, next: Math.max(Number(d.next) || 1, nodes.length + edges.length + 1) }; dzSel = null;
+  dz = { nodes, edges, next: Math.max(Number(d.next) || 1, nodes.length + edges.length + 1), style: d.style === "ortho" ? "ortho" : "curve" }; dzSel = null;
 }
 function dzSave() { try { localStorage.setItem("hx-designer", JSON.stringify(dzData())); } catch {} }
 function dzFromChain(custom) {
   const { gases, ks } = custom || chainState, ret = custom ? 18 : byId("ch-ret").valueAsNumber;
-  dz = { nodes: [], edges: [], next: 1 }; dzSel = null;
+  dz = { nodes: [], edges: [], next: 1, style: dz.style }; dzSel = null;
   const L = gases.length, rows = [];
   for (let j = 0; j < L; j++) {
     const g = gases[j], y = 270 + j * 290;
@@ -1234,7 +1302,7 @@ for (const [type, T] of Object.entries(DZ_TYPES)) {
   pal.append(b);
 }
 try { const saved = localStorage.getItem("hx-designer"); if (saved) dzLoad(JSON.parse(saved)); } catch {}
-dzChanged();
+dzSetStyleButtons(); dzChanged();
 </script>
 </body>
 </html>
