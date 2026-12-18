@@ -223,11 +223,11 @@ label.inline input { width:auto; min-height:0; margin:0; }
   <section class="panel hardware" id="calc" aria-labelledby="hardware-title">
     <div class="section-head">
       <h2 id="hardware-title">Loop calculator</h2>
-      <span class="status muted">Finds the fewest chained loops that make cold gas at your target. Each loop after the first pre-cools its compressed gas with the previous loop's cold gas.</span>
+      <span class="status muted">Finds the fewest chained loops that make cold gas at your target, which feeds the Gas Cryogenic Plant. Each loop after the first pre-cools its compressed gas with the previous loop's cold gas.</span>
     </div>
     <div class="loop-grid">
       <label>Gas<select id="lc-gas"><option value="N">Nitrogen</option><option value="H">Hydrogen</option><option value="He">Helium</option></select></label>
-      <label>Target temperature (&deg;C)<input id="lc-target" type="number" step="any" value="-190"></label>
+      <label>Target temperature at the plant (&deg;C)<input id="lc-target" type="number" step="any" value="-190"></label>
       <label>Cold gas flow needed (L/s)<input id="lc-flow" type="number" step="any" min="1" value="120"></label>
       <label>Max regenerative exchangers per loop<input id="lc-kmax" type="number" min="1" step="1" value="4"></label>
     </div>
@@ -638,8 +638,9 @@ function drawCalc(stages, g, n, m, k, F, Q) {
       line([[colX(2) - 14, ncy + 52], [colX(2) - 14, lane2], [xm, lane2], [xm, top + 206], [colX(3) + 14, top + 206], [colX(3) + 14, cy + 52]], true);
     } else {
       const xv = colX(4) + 74;
-      line([[colX(4) + 52, cy + 14], [colX(5) - 40, cy + 14]], true);
-      text(colX(5), cy - 6, "cold gas out", "dim"); text(colX(5), cy + 10, T(st.t4), "t");
+      line([[colX(4) + 52, cy + 14], [colX(5) - 56, cy + 14]], true);
+      svg.append(svgEl("image", { href: ICONS["gas-cryogenic-plant"], x: colX(5) - 50, y: cy - 50, width: 100, height: 100, preserveAspectRatio: "xMidYMid meet" }));
+      text(colX(5), top + 32, "Gas Cryogenic Plant"); text(colX(5), top + 50, "gets " + T(st.t4), "t");
       line([[xv, cy + 14], [xv, top + 206], [colX(3) + 14, top + 206], [colX(3) + 14, cy + 52]], true);
     }
   }
