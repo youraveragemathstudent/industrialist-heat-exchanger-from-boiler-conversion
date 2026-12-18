@@ -842,7 +842,8 @@ buildChainRows(); renderChain();
 // ---- System designer ----
 const DZ_TYPES = {
   source:       { name: "Source", icon: "gold-fluid-storage-silo", ports: [["out", "out", 52, 0, "R"]], p: { fluid: "N", form: "gas", flow: 120, temp: 18 } },
-  sink:         { name: "Sink (plant or drain)", icon: "gas-cryogenic-plant", ports: [["in", "in", -52, 0, "L"]], p: {} },
+  plant:        { name: "Gas Cryogenic Plant", icon: "gas-cryogenic-plant", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"]], p: { outT: 18 } },
+  sink:         { name: "Drain (fluid sink)", icon: "large-fluid-pipe-conversion", ports: [["in", "in", -52, 0, "L"]], p: {} },
   compressor:   { name: "Gas Compressor", icon: "gas-compressor", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"]], p: { gas: "N", count: 4 } },
   expander:     { name: "Turbo Expander", icon: "turbo-expander", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"]], p: { gas: "N", count: 1 } },
   hx:           { name: "Boiler (heat exchanger)", icon: "boiler-heat-exchanger-mode", ports: [["inA", "in", -52, -22, "L"], ["outA", "out", 52, -22, "R"], ["inB", "in", 52, 22, "R"], ["outB", "out", -52, 22, "L"]], p: { count: 1 } },
@@ -858,6 +859,7 @@ const DZ_TYPES = {
 };
 const DZ_PARAMS = {
   source: [["fluid", "Fluid", "sel", [["N", "Nitrogen"], ["H", "Hydrogen"], ["He", "Helium"], ["W", "Water"]]], ["form", "Gas form", "sel", [["gas", "Plain"], ["press", "Pressurized"]]], ["flow", "Flow (L/s)", "num"], ["temp", "Temperature (°C)", "num"]],
+  plant: [["outT", "Coolant outlet (°C)", "num"]],
   compressor: [["gas", "Gas", "sel", [["N", "Nitrogen"], ["H", "Hydrogen"], ["He", "Helium"]]], ["count", "Machines in parallel", "num"]],
   expander: [["gas", "Gas", "sel", [["N", "Nitrogen"], ["H", "Hydrogen"], ["He", "Helium"]]], ["count", "Machines in parallel", "num"]],
   hx: [["count", "Exchangers in parallel", "num"]],
@@ -910,7 +912,12 @@ function dzSimulate() {
     let fault = "";
     const single = () => merge(n.id, ["in"], w);
     if (t === "source") outs.out = { f: p.flow, T: p.temp, fluid: p.fluid, form: p.fluid === "W" ? "water" : p.form };
-    else if (t === "sink") { const i = single(); info[n.id] = Object.assign(info[n.id] || {}, { inState: i }); }
+    else if (t === "plant") {
+      const i = single();
+      if (!connected(n.id, "in")) w.push("Coolant inlet is not connected.");
+      outs.out = { f: i.f, T: i.f > 0 ? p.outT : i.T, fluid: i.fluid, form: i.form };
+      info[n.id] = Object.assign(info[n.id] || {}, { inState: i, heat: i.f > 0 ? i.f * cOfState(i) * (p.outT - i.T) : 0 });
+    } else if (t === "sink") { const i = single(); info[n.id] = Object.assign(info[n.id] || {}, { inState: i }); }
     else if (t === "compressor") {
       const G = gasLoop[p.gas], cnt = Math.max(1, p.count), i = single();
       if (!connected(n.id, "in")) w.push("Inlet is not connected.");
@@ -1045,7 +1052,8 @@ function dzRender() {
     g.append(svgE("rect", { class: "node-box", x: -50, y: -46, width: 100, height: 92, rx: 8 }));
     g.append(svgE("image", { href: ICONS[T.icon] || "", x: -40, y: -38, width: 80, height: 76, preserveAspectRatio: "xMidYMid meet" }));
     g.append(svgE("text", { x: 0, y: -52, "text-anchor": "middle" }, T.name + (n.p.count > 1 ? " ×" + n.p.count : "")));
-    if (n.type === "sink") { const s = info[n.id].inState; if (s) g.append(svgE("text", { x: 0, y: 64, "text-anchor": "middle", class: "pr" }, s.f > 0 ? s.T.toFixed(1) + " °C" : "no flow")); }
+    if (n.type === "sink" || n.type === "plant") { const s = info[n.id].inState; if (s) g.append(svgE("text", { x: 0, y: 64, "text-anchor": "middle", class: "pr" }, s.f > 0 ? "in " + s.T.toFixed(1) + " °C" : "no flow")); }
+    if (n.type === "plant" && info[n.id].heat) g.append(svgE("text", { x: 0, y: 78, "text-anchor": "middle", class: "pr" }, "takes " + (info[n.id].heat / 1e6).toFixed(2) + "M MF/s"));
     if (info[n.id].warn.length || info[n.id].fault) g.append(svgE("text", { x: 44, y: -34, class: "warnbadge", "text-anchor": "middle", style: "fill:#ffcf5c;font-size:14px" }, "⚠"));
     for (const [pid, dir, x, y, side] of T.ports) {
       const c = svgE("circle", { class: "port " + dir, cx: x, cy: y, r: 6, "data-kind": "port", "data-node": n.id, "data-port": pid });
@@ -1164,8 +1172,8 @@ function dzFromChain() {
     else dzConnect([r.wh.id, "outA"], [r.exp.id, "in"]);
     if (j < L - 1) { dzConnect([r.exp.id, "out"], [rows[j + 1].reg.id, "inB"]); dzConnect([rows[j + 1].reg.id, "outB"], [r.comp.id, "in"]); }
   }
-  const lastR = rows[L - 1], plant = dzAdd("sink", 1120, 230 + (L - 1) * 280), back = dzAdd("source", 90, 230 + (L - 1) * 280, { fluid: gases[L - 1], form: "gas", flow: 120, temp: Number.isFinite(ret) ? ret : 18 });
-  dzConnect([lastR.exp.id, "out"], [plant.id, "in"], true); dzConnect([back.id, "out"], [lastR.comp.id, "in"]);
+  const lastR = rows[L - 1], plant = dzAdd("plant", 1120, 230 + (L - 1) * 280, { outT: Number.isFinite(ret) ? ret : 18 });
+  dzConnect([lastR.exp.id, "out"], [plant.id, "in"], true); dzConnect([plant.id, "out"], [lastR.comp.id, "in"]);
   dz.edges.find(e => e.from[0] === lastR.exp.id).probe = true;
   dzChanged(); byId("dz-msg").textContent = "Loaded your " + L + "-loop chain. " + byId("dz-msg").textContent;
 }
