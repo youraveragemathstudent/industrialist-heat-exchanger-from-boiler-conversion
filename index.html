@@ -896,7 +896,7 @@ const DZ_TYPES = {
   sink:         { name: "Drain (fluid sink)", icon: "large-fluid-pipe-conversion", ports: [["in", "in", -52, 0, "L"]], p: {} },
   compressor:   { name: "Gas Compressor", icon: "gas-compressor", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"]], p: { gas: "N", count: 4 } },
   expander:     { name: "Turbo Expander", icon: "turbo-expander", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"]], p: { gas: "N", count: 1 } },
-  hx:           { name: "Boiler (heat exchanger)", icon: "boiler-heat-exchanger-mode", ports: [["inA", "in", -52, -22, "L"], ["outA", "out", 52, -22, "R"], ["inB", "in", 52, 22, "R"], ["outB", "out", -52, 22, "L"]], p: { count: 1 } },
+  hx:           { name: "Boiler (heat exchanger)", icon: "boiler-heat-exchanger-mode", ports: [["inA", "in", -52, -22, "L"], ["outA", "out", 52, -22, "R"], ["inB", "in", 52, 22, "R"], ["outB", "out", -52, 22, "L"]], p: { count: 1, arr: "parallel" } },
   radiator:     { name: "Electric Radiator", icon: "electric-radiator", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"]], p: { count: 5 } },
   valve:        { name: "Valve Control", icon: "fluid-valve-control", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"], ["byp", "out", 0, 50, "B"]], p: { pct: 50 }, labels: { out: "straight", byp: "bypass" } },
   lvalve:       { name: "Large Valve Control", icon: "large-fluid-valve-control", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"], ["byp", "out", 0, 50, "B"]], p: { pct: 50 }, large: true, labels: { out: "straight", byp: "bypass" } },
@@ -913,7 +913,7 @@ const DZ_PARAMS = {
   plant: [["outT", "Coolant outlet (°C)", "num"]],
   compressor: [["gas", "Gas", "sel", [["N", "Nitrogen"], ["H", "Hydrogen"], ["He", "Helium"]]], ["count", "Machines in parallel", "num"]],
   expander: [["gas", "Gas", "sel", [["N", "Nitrogen"], ["H", "Hydrogen"], ["He", "Helium"]]], ["count", "Machines in parallel", "num"]],
-  hx: [["count", "Exchangers in parallel", "num"]],
+  hx: [["count", "Exchangers", "num"], ["arr", "Arrangement", "sel", [["parallel", "Parallel (flow split, a Valve Control per exchanger)"], ["series", "Series (all the flow through each one)"]]]],
   radiator: [["count", "Radiators in parallel", "num"]],
   valve: [["pct", "% to bypass output", "num"]], lvalve: [["pct", "% to bypass output", "num"]],
   overflow: [["max", "Max flow to main (L/s)", "num"]],
@@ -991,9 +991,10 @@ function dzSimCore(jacobi) {
       const A = merge(n.id, ["inA"], w), B = merge(n.id, ["inB"], w), k = Math.max(1, p.count);
       if (!connected(n.id, "inA") || !connected(n.id, "inB")) w.push("Both inputs need a pipe.");
       if (A.f > 1e-9 && B.f > 1e-9) {
-        const cA = cOfState(A), cB = cOfState(B), [oA, oB] = exchange(A.f / k * cA, B.f / k * cB, U, A.T, B.T);
-        if (A.f / k > maxFlow(cA) + 1e-6) w.push("Side A: " + (A.f / k).toFixed(1) + " L/s per exchanger exceeds its " + maxFlow(cA).toFixed(1) + " L/s limit.");
-        if (B.f / k > maxFlow(cB) + 1e-6) w.push("Side B: " + (B.f / k).toFixed(1) + " L/s per exchanger exceeds its " + maxFlow(cB).toFixed(1) + " L/s limit.");
+        const series = p.arr === "series", share = series ? 1 : k;  // series: every exchanger sees the full flow
+        const cA = cOfState(A), cB = cOfState(B), [oA, oB] = series ? exchange(A.f * cA, B.f * cB, U * k, A.T, B.T) : exchange(A.f / k * cA, B.f / k * cB, U, A.T, B.T);
+        if (A.f / share > maxFlow(cA) + 1e-6) w.push("Side A: " + (A.f / share).toFixed(1) + " L/s per exchanger exceeds its " + maxFlow(cA).toFixed(1) + " L/s limit" + (series ? " (series: each one takes the full flow; use parallel to split it)." : "."));
+        if (B.f / share > maxFlow(cB) + 1e-6) w.push("Side B: " + (B.f / share).toFixed(1) + " L/s per exchanger exceeds its " + maxFlow(cB).toFixed(1) + " L/s limit" + (series ? " (series: each one takes the full flow; use parallel to split it)." : "."));
         outs.outA = { f: A.f, T: oA, fluid: A.fluid, form: A.form }; outs.outB = { f: B.f, T: oB, fluid: B.fluid, form: B.form };
       } else { outs.outA = A; outs.outB = B; }
     } else if (t === "radiator") {
@@ -1131,6 +1132,11 @@ function dzPath(a, b, vias) {  // a, b = [x,y,side]; vias = optional waypoints t
 function svgE(tag, attrs, text) { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; }
 const fluidName = s => s.fluid === "W" ? "water" : s.fluid ? gasLoop[s.fluid]?.name.toLowerCase() + (s.form === "press" ? " (pressurized)" : " (plain)") : "—";
 function dzText(s) { return s.f > 1e-9 ? s.T.toFixed(1) + " °C · " + s.f.toFixed(1) + " L/s · " + fluidName(s) : "no flow"; }
+function dzValveText(k, short) {
+  const v = []; for (let i = 1; i <= k; i++) v.push(Math.round(10000 / (k - i + 1)) / 100);
+  if (short && v.length > 4) return v.slice(0, 2).join(" / ") + " … " + v.slice(-2).join(" / ");
+  return v.join(" / ");
+}
 function dzRender() {
   dzRaf = 0;
   if (!dzSim) dzSim = dzSimulate();
@@ -1164,7 +1170,10 @@ function dzRender() {
     const T = DZ_TYPES[n.type], g = svgE("g", { "data-kind": "node", "data-node": n.id, transform: "translate(" + n.x + " " + n.y + ")", class: (dzSel && dzSel.node === n.id ? "sel " : "") + (info[n.id].fault ? "bad" : "") });
     g.append(svgE("rect", { class: "node-box", x: -50, y: -46, width: 100, height: 92, rx: 8 }));
     g.append(svgE("image", { href: ICONS[T.icon] || "", x: -40, y: -38, width: 80, height: 76, preserveAspectRatio: "xMidYMid meet" }));
-    g.append(svgE("text", { x: 0, y: -52, "text-anchor": "middle" }, T.name + (n.p.count > 1 ? " ×" + n.p.count : "")));
+    const multi = n.p.count > 1, how = n.type === "hx" ? (n.p.arr === "series" ? "series" : "parallel") : "parallel";
+    g.append(svgE("text", { x: 0, y: multi ? -64 : -52, "text-anchor": "middle" }, T.name));
+    if (multi) g.append(svgE("text", { x: 0, y: -52, "text-anchor": "middle", style: "fill:#ffd88a;font-weight:600" }, "×" + n.p.count + " in " + how));
+    if (multi && n.type === "hx" && how === "parallel") { const vt = dzValveText(n.p.count, true); const t = svgE("text", { x: 0, y: 62, "text-anchor": "middle", style: "font-size:10px;fill:#9fb0bf" }, "valves " + vt + " %"); g.append(t); }
     if (n.type === "sink" || n.type === "plant" || n.type === "reservoir") { const s = info[n.id].inState; if (s) g.append(svgE("text", { x: 0, y: 64, "text-anchor": "middle", class: "pr" }, s.f > 0 ? (n.type === "reservoir" ? "returns " : "in ") + s.T.toFixed(1) + " °C" : "no flow")); }
     if (n.type === "plant" && info[n.id].heat) g.append(svgE("text", { x: 0, y: 78, "text-anchor": "middle", class: "pr" }, "takes " + (info[n.id].heat / 1e6).toFixed(2) + "M MF/s"));
     if (info[n.id].warn.length || info[n.id].fault) g.append(svgE("text", { x: 44, y: -34, class: "warnbadge", "text-anchor": "middle", style: "fill:#ffcf5c;font-size:14px" }, "⚠"));
@@ -1244,6 +1253,17 @@ function dzProps() {
       if (kind === "sel") { inp = document.createElement("select"); for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } inp.value = n.p[key]; inp.addEventListener("input", () => { n.p[key] = inp.value; dzChanged(); }); }
       else { inp = document.createElement("input"); inp.type = "number"; inp.step = "any"; inp.value = n.p[key]; inp.addEventListener("input", () => { const v = inp.valueAsNumber; if (Number.isFinite(v)) { n.p[key] = key === "count" ? Math.max(1, Math.round(v)) : v; dzChanged(true); } }); }
       l.append(inp); box.append(l);
+    }
+    if (n.type === "hx" && n.p.count > 1) {
+      const info = document.createElement("p"); info.className = "muted"; info.style.fontSize = ".8rem";
+      info.textContent = n.p.arr === "series"
+        ? "Series: the whole flow passes through each of the " + n.p.count + " exchangers one after another, so each must handle the full flow."
+        : "Parallel: split the flow with a chain of Valve Controls, one per exchanger, on each side (cold and pressurized). % to bypass of what reaches each valve: " + dzValveText(n.p.count, false) + " (the last one is 100%).";
+      box.append(info);
+    } else if (["compressor", "expander", "radiator"].includes(n.type) && n.p.count > 1) {
+      const info = document.createElement("p"); info.className = "muted"; info.style.fontSize = ".8rem";
+      info.textContent = "These machines are piped in parallel. Split the flow with a chain of Valve Controls, % to bypass: " + dzValveText(n.p.count, false) + ".";
+      box.append(info);
     }
     const del = document.createElement("button"); del.type = "button"; del.className = "sm"; del.textContent = "Delete machine"; del.addEventListener("click", () => dzDelete()); box.append(del);
     const i = dzSim.info[n.id]; if (i.fault) addW(i.fault); for (const w of i.warn) addW(w);
