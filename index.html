@@ -124,6 +124,10 @@ label.inline input { width:auto; min-height:0; margin:0; }
 #dz-svg .handle:hover, #dz-svg .handle.on { opacity:1; fill:#fff; }
 #dz-svg .hit { fill:none; stroke:transparent; stroke-width:14; cursor:pointer; }
 #dz-svg .pipe.sel { stroke-dasharray:7 4; }
+.swatches { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+.swatch { width:22px; height:22px; border-radius:50%; border:2px solid #0d1115; outline:1px solid var(--edge); cursor:pointer; padding:0; }
+.swatch:hover { outline-color:#fff; }
+.dz-side input[type=color] { width:100%; height:32px; padding:2px; background:var(--well); border:1px solid var(--edge); border-radius:6px; }
 .dz-side h3 { font-size:.95rem; margin:0 0 8px; }
 .dz-side label { margin-bottom:8px; }
 .dz-side ul { padding-left:18px; font-size:.8rem; }
@@ -1113,7 +1117,7 @@ function dzRender() {
     const pa = dzPortXY(a, e.from[1]), pb = dzPortXY(b, e.to[1]), P = dzPath(pa, pb, e.vias), s = st[e.id];
     const g = svgE("g", { "data-kind": "edge", "data-edge": e.id });
     g.append(svgE("path", { d: P.d, class: "hit" }));
-    const path = svgE("path", { d: P.d, class: "pipe" + (dzSel && dzSel.edge === e.id ? " sel" : ""), stroke: s.f > 1e-9 ? tempColor(s.T) : "#4a5560", "marker-end": "url(#dz-ar)" });
+    const path = svgE("path", { d: P.d, class: "pipe" + (dzSel && dzSel.edge === e.id ? " sel" : ""), stroke: e.color || (s.f > 1e-9 ? tempColor(s.T) : "#4a5560"), "marker-end": "url(#dz-ar)" });
     path.append(svgE("title", {}, dzText(s) + (edgeWarn[e.id] ? "\n⚠ " + edgeWarn[e.id] : "")));
     g.append(path); pipes.append(g);
     if (e.probe || showAll) {
@@ -1217,14 +1221,21 @@ function dzProps() {
       title.textContent = "Pipe"; const s = dzSim.st[e.id];
       const p = document.createElement("p"); p.className = "muted"; p.textContent = dzText(s); box.append(p);
       const pb = document.createElement("button"); pb.type = "button"; pb.className = "sm"; pb.textContent = e.probe ? "Remove probe" : "Add probe"; pb.addEventListener("click", () => { e.probe = !e.probe; dzChanged(); }); box.append(pb);
-      box.append(" ");
+      const cl = document.createElement("label"); cl.append("Pipe color");
+      const cin = document.createElement("input"); cin.type = "color"; cin.value = e.color || "#78dbe1"; cin.addEventListener("input", () => { e.color = cin.value; dzChanged(true); }); cl.append(cin); box.append(cl);
+      const sw = document.createElement("div"); sw.className = "swatches";
+      for (const [name, c] of [["Dark blue", "#2447b8"], ["Light blue", "#5fb4ff"], ["Teal", "#2bb3a3"], ["Green", "#4caf50"], ["Yellow", "#e6c84a"], ["Orange", "#ff9a4d"], ["Red", "#e5484d"], ["Purple", "#a67cff"], ["White", "#e8eef3"], ["Gray", "#7d8a96"]]) {
+        const b = document.createElement("button"); b.type = "button"; b.className = "swatch"; b.style.background = c; b.title = name; b.setAttribute("aria-label", name); b.addEventListener("click", () => { e.color = c; dzChanged(); }); sw.append(b);
+      }
+      box.append(sw);
+      if (e.color) { const ab = document.createElement("button"); ab.type = "button"; ab.className = "sm"; ab.textContent = "Color by temperature"; ab.addEventListener("click", () => { delete e.color; dzChanged(); }); box.append(ab, " "); }
       if (e.vias) { const sb = document.createElement("button"); sb.type = "button"; sb.className = "sm"; sb.textContent = "Straighten"; sb.addEventListener("click", () => { delete e.vias; dzChanged(); }); box.append(sb, " "); }
       const del = document.createElement("button"); del.type = "button"; del.className = "sm"; del.textContent = "Delete pipe"; del.addEventListener("click", () => dzDelete()); box.append(del);
       if (dzSim.edgeWarn[e.id]) addW(dzSim.edgeWarn[e.id]);
     }
   } else {
     title.textContent = "Nothing selected";
-    const p = document.createElement("p"); p.className = "muted"; p.textContent = "Click a machine to edit it, or a pipe to probe or delete it. Double-click a pipe to add a point you can drag to bend it. Drag from a ring on one machine to a ring on another to draw a pipe (orange = output, blue = input).";
+    const p = document.createElement("p"); p.className = "muted"; p.textContent = "Click a machine to edit it, or a pipe to probe, recolor or delete it. Double-click a pipe to add a point you can drag to bend it. Drag from a ring on one machine to a ring on another to draw a pipe (orange = output, blue = input).";
     box.append(p);
     for (const n of dz.nodes) { const i = dzSim.info[n.id]; if (i.fault) addW(DZ_TYPES[n.type].name + ": " + i.fault); for (const w of i.warn) addW(DZ_TYPES[n.type].name + ": " + w); }
     for (const id in dzSim.edgeWarn) addW("Pipe: " + dzSim.edgeWarn[id]);
@@ -1312,7 +1323,7 @@ function dzLoad(d) {
   if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error("bad");
   const nodes = d.nodes.filter(n => DZ_TYPES[n.type] && Number.isFinite(n.x) && Number.isFinite(n.y)).map(n => ({ id: String(n.id), type: n.type, x: n.x, y: n.y, p: Object.assign({}, DZ_TYPES[n.type].p, n.p) }));
   const ids = new Set(nodes.map(n => n.id));
-  const edges = d.edges.filter(e => e && ids.has(e.from[0]) && ids.has(e.to[0])).map(e => { const o = { id: String(e.id), from: [e.from[0], e.from[1]], to: [e.to[0], e.to[1]], probe: !!e.probe }; const vs = Array.isArray(e.vias) ? e.vias : (Array.isArray(e.via) ? [e.via] : []); const ok = vs.filter(v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)); if (ok.length) o.vias = ok; return o; });
+  const edges = d.edges.filter(e => e && ids.has(e.from[0]) && ids.has(e.to[0])).map(e => { const o = { id: String(e.id), from: [e.from[0], e.from[1]], to: [e.to[0], e.to[1]], probe: !!e.probe }; const vs = Array.isArray(e.vias) ? e.vias : (Array.isArray(e.via) ? [e.via] : []); const ok = vs.filter(v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)); if (ok.length) o.vias = ok; if (typeof e.color === "string" && /^#[0-9a-fA-F]{6}$/.test(e.color)) o.color = e.color; return o; });
   dz = { nodes, edges, next: Math.max(Number(d.next) || 1, nodes.length + edges.length + 1), style: d.style === "ortho" ? "ortho" : "curve" }; dzSel = null;
 }
 function dzSave() { try { localStorage.setItem("hx-designer", JSON.stringify(dzData())); } catch {} }
