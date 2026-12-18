@@ -1322,12 +1322,13 @@ function dzFromChain(custom) {
   const L = gases.length, rows = [];
   for (let j = 0; j < L; j++) {
     const g = gases[j], y = 270 + j * 290;
-    const r = { comp: dzAdd("compressor", 230, y, { gas: g, count: 4 }), wh: dzAdd("hx", 450, y, { count: WATER_EX[g] }), wr: dzAdd("reservoir", 450, y - 160, { flow: WATER_EX[g] * WATER_Q, temp: 18 }), exp: dzAdd("expander", 890, y, { gas: g, count: 1 }) };
+    const r = { src: dzAdd("source", 100, y - 120, { fluid: g, form: "gas", flow: 0, temp: 18 }), comp: dzAdd("compressor", 230, y, { gas: g, count: 4 }), wh: dzAdd("hx", 450, y, { count: WATER_EX[g] }), wr: dzAdd("reservoir", 450, y - 160, { flow: WATER_EX[g] * WATER_Q, temp: 18 }), exp: dzAdd("expander", 890, y, { gas: g, count: 1 }) };
     if (j > 0) r.reg = dzAdd("hx", 670, y, { count: ks[j] });
     rows.push(r);
   }
   for (let j = 0; j < L; j++) {
     const r = rows[j];
+    dzConnect([r.src.id, "out"], [r.comp.id, "in"]);
     dzConnect([r.comp.id, "out"], [r.wh.id, "inA"]); dzConnect([r.wr.id, "out"], [r.wh.id, "inB"]); dzConnect([r.wh.id, "outB"], [r.wr.id, "in"]);
     if (r.reg) { dzConnect([r.wh.id, "outA"], [r.reg.id, "inA"]); dzConnect([r.reg.id, "outA"], [r.exp.id, "in"]); }
     else dzConnect([r.wh.id, "outA"], [r.exp.id, "in"]);
