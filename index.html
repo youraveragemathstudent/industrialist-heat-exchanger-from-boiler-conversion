@@ -228,8 +228,9 @@ label.inline input { width:auto; min-height:0; margin:0; }
     <div class="loop-grid">
       <label>Gas<select id="lc-gas"><option value="N">Nitrogen</option><option value="H">Hydrogen</option><option value="He">Helium</option></select></label>
       <label>Target temperature at the plant (&deg;C)<input id="lc-target" type="number" step="any" value="-190"></label>
-      <label>Cold gas flow needed (L/s)<input id="lc-flow" type="number" step="any" min="1" value="120"></label>
-      <label>Max regenerative exchangers per link<input id="lc-kmax" type="number" min="1" step="1" value="4"></label>
+      <label>Turbo output per loop (L/s)<input id="lc-flow" type="number" step="any" min="1" value="120"></label>
+      <label>Max regenerative exchangers per loop<input id="lc-kmax" type="number" min="1" step="1" value="4"></label>
+      <label>Share of the last loop's turbo output sent to the plant (%)<input id="lc-share" type="number" step="any" min="1" max="100" value="50"></label>
       <label>Plant return temperature (&deg;C)<input id="lc-ret" type="number" step="any" value="18"></label>
     </div>
     <p id="lc-count" class="lc-count" aria-live="polite"></p>
@@ -582,53 +583,145 @@ function exchange(hotC, coldC, u, th, tc) {
 // Loop 1: compressor -> water cooler -> regenerative exchangers -> expander.
 // Loop i > 1 adds a pre-cooler after its water cooler, cooled by loop i-1's cold gas, which then
 // returns through loop i-1's own regenerative exchangers. Every loop has the same hardware.
+function solveCascade(g, F, k, L, cool, ret, share) {
+  share = share === undefined ? 1 : share;
+  const G = gasLoop[g], Cp = F * G.cp, Cg = 10 * F * G.cg, u = U * k;
+  const t1 = Array(L).fill(cool), t4 = Array(L).fill(-100), pre = Array(L).fill(cool), out = [];
+  for (let it = 0; it < 20000; it++) {
+    let change = 0;
+    for (let i = 0; i < L; i++) {
+      const t2 = compressorOut(g, t1[i]);
+      if (t2 === null) return { fail: "Loop " + (i + 1) + "'s compressor inlet reaches " + t1[i].toFixed(0) + " °C, past its cutoff." };
+      const th = Math.min(t2, cool);
+      let cooled = th;
+      if (i > 0) { const [h, c] = exchange(Cp, Cg, u, th, t4[i - 1]); cooled = h; pre[i] = c; }
+      let t3, t5;
+      if (i < L - 1) [t3, t5] = exchange(Cp, Cg, u, cooled, pre[i + 1]);
+      else if (share >= 0.9999) { t3 = cooled; t5 = ret; }  // everything goes to the plant: nothing recirculates through the regen
+      else { let r5; [t3, r5] = exchange(Cp, Cg * (1 - share), u, cooled, t4[i]); t5 = (1 - share) * r5 + share * ret; }  // split: share to the plant, the rest through the regen
+      const t4n = expanderOut(g, t3);
+      change = Math.max(change, Math.abs(t4n - t4[i]), Math.abs(t5 - t1[i]));
+      t4[i] = t4n; t1[i] = t5;
+      out[i] = { t1: t5, t2, th, cooled, t3, t4: t4n };
+    }
+    if (change < 1e-8) return { stages: out };
+  }
+  return { stages: out, note: "Did not fully settle." };
+}
+function drawCalc(stages, g, n, m, k, F, Q, ret, share) {
+  const L = stages.length, CW = 185, RH = 300, X0 = 150 + 12 * L, LEFT = 18, colX = c => X0 + c * CW;
+  const W = colX(5) + 130 + 16 * L, H = RH * L + 20, T = v => v.toFixed(1) + " °C";
+  const names = { N: "Nitrogen", H: "Hydrogen", He: "Helium" };
+  const svg = svgEl("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Layout of " + L + " chained " + names[g] + " loops" });
+  const defs = svgEl("defs", {});
+  for (const [id, col] of [["ah", "#ffab7d"], ["ac", "#78dbe1"]]) { const mk = svgEl("marker", { id, viewBox: "0 0 10 10", refX: 8, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }); mk.append(svgEl("path", { d: "M0 0L10 5L0 10z", fill: col })); defs.append(mk); }
+  svg.append(defs);
+  const line = (pts, cold) => svg.append(svgEl("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: cold ? "#78dbe1" : "#ffab7d", "stroke-width": 3, "stroke-linejoin": "round", "marker-end": "url(#" + (cold ? "ac" : "ah") + ")" }));
+  const icon = (name, cx, cy, size, onclick) => { const im = svgEl("image", { href: ICONS[name], x: cx - size / 2, y: cy - size / 2, width: size, height: size, preserveAspectRatio: "xMidYMid meet" }); im.style.cursor = "pointer"; im.addEventListener("click", onclick); svg.append(im); };
+  const text = (x, y, s, cls, anchor) => { const t = svgEl("text", { x, y, "text-anchor": anchor || "middle" }, s); if (cls) t.setAttribute("class", cls); svg.append(t); };
+  const inside = (type, P, fa, fb, label) => () => showInside("lc-detail", type, P, 1, fa, fb, label);
+  for (let j = 0; j < L; j++) {
+    const st = stages[j], top = j * RH + 10, cy = top + 112, hy = cy - 14;
+    text(colX(0) - 56, top + 10, "Loop " + (j + 1) + (j === L - 1 ? " (final)" : "") + " · " + names[g], "dim", "start");
+    icon("gas-compressor", colX(0), cy, 96, inside("compressor", n, Q, 0, "Gas Compressor")); text(colX(0), top + 32, n + "× compressors"); text(colX(0), top + 50, "in " + T(st.t1) + " → out " + T(st.t2), "t");
+    icon("boiler-heat-exchanger-mode", colX(1), cy, 96, inside("hx", 1, F, 0, "Water cooler")); text(colX(1), top + 32, "Water cooler"); text(colX(1), top + 50, "→ " + T(st.th), "t");
+    if (j > 0) { icon("boiler-heat-exchanger-mode", colX(2), cy, 96, inside("hx", k, F, Q, "Pre-cooler exchangers")); text(colX(2), top + 32, k + "× pre-coolers"); text(colX(2), top + 50, "→ " + T(st.cooled), "t"); }
+    icon("boiler-heat-exchanger-mode", colX(3), cy, 96, inside("hx", k, F, Q, "Regenerative exchangers")); text(colX(3), top + 32, k + "× regen exchangers"); text(colX(3), top + 50, "→ " + T(st.t3), "t");
+    icon("turbo-expander", colX(4), cy, 96, inside("expander", m, F, 0, "Turbo Expander")); text(colX(4), top + 32, m + "× turbo expander"); text(colX(4), top + 50, "out " + T(st.t4), "t");
+    line([[colX(0) + 52, hy], [colX(1) - 52, hy]], false);
+    line([[colX(1) + 52, hy], [colX(j > 0 ? 2 : 3) - 52, hy]], false);
+    if (j > 0) line([[colX(2) + 52, hy], [colX(3) - 52, hy]], false);
+    line([[colX(3) + 52, hy], [colX(4) - 52, hy]], false);
+    // return of this loop's regen cold side to its compressors
+    const xr = LEFT + 12 + 10 * (L - 1 - j), laneR = top + 236;
+    line([[colX(3) - 14, cy + 52], [colX(3) - 14, laneR], [xr, laneR], [xr, cy + 14], [colX(0) - 52, cy + 14]], true);
+    text(colX(1), laneR - 8, "cold gas back to the compressors: " + T(st.t1), "dim");
+    if (j < L - 1) {
+      const nTop = (j + 1) * RH + 10, ncy = nTop + 112, xv = colX(4) + 62 + 8 * (j + 1), lane1 = nTop + 236, lane2 = nTop + 262, xm = colX(2) + 92;
+      // this expander's cold gas feeds the next loop's pre-cooler
+      line([[colX(4) + 52, cy + 14], [xv, cy + 14], [xv, lane1], [colX(2) + 14, lane1], [colX(2) + 14, ncy + 52]], true);
+      // ...and leaves it on the way back to this loop's regen
+      line([[colX(2) - 14, ncy + 52], [colX(2) - 14, lane2], [xm, lane2], [xm, top + 206], [colX(3) + 14, top + 206], [colX(3) + 14, cy + 52]], true);
+    } else {
+      const split = share < 0.9999, vx = colX(4) + 106, px = colX(5);
+      svg.append(svgEl("image", { href: ICONS["gas-cryogenic-plant"], x: px - 50, y: cy - 50, width: 100, height: 100, preserveAspectRatio: "xMidYMid meet" }));
+      text(px, top + 32, "Gas Cryogenic Plant"); text(px, top + 50, "gets " + T(st.t4) + " · " + (Q * share).toFixed(Q % 1 ? 1 : 0) + " L/s", "t");
+      if (split) {
+        // Valve Control splits the expander's output: bypass output to the plant, straight output to the regen exchangers
+        line([[colX(4) + 52, cy + 14], [vx - 22, cy + 14]], true);
+        icon("fluid-valve-control", vx, cy + 14, 40, inside("expander", 1, 0, 0, "Valve Control"));
+        line([[vx + 22, cy + 14], [px - 56, cy + 14]], true);
+        line([[vx, cy + 36], [vx, top + 206], [colX(3) + 14, top + 206], [colX(3) + 14, cy + 52]], true);
+        text(vx - 14, cy + 66, "Valve Control: " + fmtPct(share * 100) + "% to plant", "dim", "end");
+        text(vx - 14, cy + 82, (Q * (1 - share)).toFixed(Q % 1 ? 1 : 0) + " L/s recirculates through the regen", "dim", "end");
+        // the plant's gas goes straight back to the compressors, joining the regen return
+        line([[px, cy + 52], [px, top + 258], [xr, top + 258], [xr, laneR]], true);
+        text(px + 10, top + 224, "plant returns " + T(ret), "dim", "start");
+      } else {
+        // everything goes to the plant, which returns it straight to the compressors; the regen gets no cold gas
+        line([[colX(4) + 52, cy + 14], [px - 56, cy + 14]], true);
+        line([[px, cy + 52], [px, top + 258], [xr, top + 258], [xr, laneR]], true);
+        text(px + 10, top + 224, "plant returns " + T(ret), "dim", "start");
+        text(colX(3), top + 206, "no recirculation: the regen exchangers get no cold gas", "dim");
+      }
+    }
+  }
+  byId("lc-diagram").replaceChildren(svg);
+}
 function renderCalc() {
   const g = byId("lc-gas").value, G = gasLoop[g];
-  const target = byId("lc-target").valueAsNumber, Q = byId("lc-flow").valueAsNumber, kmax = byId("lc-kmax").valueAsNumber, ret = byId("lc-ret").valueAsNumber;
+  const target = byId("lc-target").valueAsNumber, Q = byId("lc-flow").valueAsNumber, kmax = byId("lc-kmax").valueAsNumber, ret = byId("lc-ret").valueAsNumber, share = Math.min(1, Math.max(0.01, (byId("lc-share").valueAsNumber || 100) / 100));
   const count = byId("lc-count"), msg = byId("lc-msg"), list = byId("lc-loops");
   count.textContent = ""; list.replaceChildren(); byId("lc-diagram").replaceChildren(); byId("lc-detail").hidden = true;
-  if (![target, Q, kmax, ret].every(Number.isFinite) || Q <= 0 || kmax < 1) { msg.textContent = "Enter a target, a flow above 0, at least 1 exchanger and the plant's return temperature."; return; }
+  if (![target, Q, kmax, ret].every(Number.isFinite) || Q <= 0 || kmax < 1) { msg.textContent = "Enter a target, a flow above 0, at least 1 exchanger and the plant return temperature."; return; }
   if (target <= G.floorOut) { msg.textContent = G.name + " can't be expanded below " + G.floorIn + " °C; pick a target above that."; return; }
-  const maxLoops = 6, K = Math.min(64, Math.round(kmax));
+  const F = Q / 10;  // pressurized flow; the expander makes 10x that as plain gas (Q L/s per loop)
+  const pMax = { N: 86.54, H: 88.09, He: 121.32 }[g];
+  const n = Math.ceil(F / 3), m = Math.ceil(F / 12);
+  const kmin = Math.max(1, Math.ceil(Q / 360), Math.ceil(F / pMax));
+  if (kmin > kmax) { msg.textContent = Q + " L/s needs at least " + kmin + " exchangers per bank to stay under the flow limits; raise the max."; return; }
+  const maxLoops = 6;
   let found = null, best = null;
   for (let L = 1; L <= maxLoops && !found; L++) {
-    for (let k = 1; k <= K; k++) {
-      const ks = Array.from({ length: L }, (_, i) => i === 0 ? 0 : k), r = solveChain(Array(L).fill(g), ks, ret);
+    for (let k = kmin; k <= kmax; k++) {
+      const r = solveCascade(g, F, k, L, 18, ret, share);
       if (r.fail) continue;
-      const t = r.res[L - 1].t4;
-      if (!best || t < best.t - 0.1) best = { L, k, ks, r, t };  // extra loops that gain < 0.1 °C don't count
-      if (t <= target) { found = { L, k, ks, r, t }; break; }
-      if (L === 1) break;  // a single loop has no regen bank to vary
+      const t = r.stages[L - 1].t4;
+      if (!best || t < best.t - 0.1) best = { L, k, r, t };  // extra loops that gain < 0.1 °C don't count
+      if (t <= target) { found = { L, k, r, t }; break; }
     }
   }
   const pick = found || best;
   if (!pick) { msg.textContent = "No setup settles; every option trips a compressor cutoff."; return; }
-  const { L, ks, r } = pick, last = r.res[L - 1], copies = Math.ceil(Q / 120);
+  const { L, k, r } = pick;
   count.textContent = found ? L + (L === 1 ? " loop" : " loops") : "Not reachable";
   msg.textContent = found
-    ? "Cold gas to the plant: " + last.t4.toFixed(1) + " °C (target " + target + " °C). The plant returns " + ret + " °C gas to the last loop's compressors."
-    : "The coldest this can get within " + maxLoops + " loops and " + K + " exchangers per link is " + pick.t.toFixed(1) + " °C. Raise the exchanger limit or the target.";
-  if (copies > 1) msg.textContent += " Each loop chain moves 120 L/s, so for " + Q + " L/s build " + copies + " identical copies.";
-  r.res.forEach((st, i) => {
+    ? "Cold gas to the plant: " + r.stages[L - 1].t4.toFixed(1) + " °C (target " + target + " °C). The last loop's " + Q + " L/s of turbo output splits: " + (Q * share).toFixed(Q % 1 ? 1 : 0) + " L/s to the plant, " + (Q * (1 - share)).toFixed(Q % 1 ? 1 : 0) + " L/s recirculating through its regenerative exchangers. The plant returns " + ret + " °C gas to its compressors."
+    : "The coldest this can get within " + maxLoops + " loops and " + kmax + " exchangers per loop is " + pick.t.toFixed(1) + " °C. Raise the exchanger limit or the target.";
+  if (r.note) msg.textContent += " " + r.note;
+  r.stages.forEach((st, i) => {
     const li = document.createElement("li"), ul = document.createElement("ul");
-    li.textContent = "Loop " + (i + 1) + (i === L - 1 ? " (final, feeds the plant)" : "");
+    li.textContent = i === L - 1 ? "Final loop" : "Pre-cooling loop for loop " + (i + 2);
     const items = [
-      "4 compressors, " + WATER_EX[g] + " water exchangers, " + (i > 0 ? ks[i] + " regenerative exchangers, " : "") + "1 turbo expander",
-      "Compressor inlet " + st.t1.toFixed(1) + " °C → outlet " + st.t2.toFixed(1) + " °C → water cooler " + st.th.toFixed(1) + " °C",
-      i > 0 ? "Regenerative exchangers (cooled by loop " + i + "'s cold gas) → expander inlet " + st.t3.toFixed(1) + " °C" : "No regenerative exchangers on the first loop; expander inlet " + st.t3.toFixed(1) + " °C",
-      "Expander outlet " + st.t4.toFixed(1) + " °C" + (i < L - 1 ? ", sent to loop " + (i + 2) + "'s regenerative exchangers, which return it to this loop's compressors" : ", sent to the Gas Cryogenic Plant")
+      n + " compressor" + (n > 1 ? "s" : "") + ", " + m + " turbo expander" + (m > 1 ? "s" : "") + ", " + k + " regenerative exchanger" + (k > 1 ? "s" : ""),
+      "Water cooler: " + st.t2.toFixed(0) + " → " + st.th.toFixed(0) + " °C"
     ];
-    if (i > 0) items.push("Valve Control settings (each bank, both sides): " + valvePercents(ks[i]).map(fmtPct).join(" / ") + " %");
+    if (i > 0) items.push(k + " pre-cooler exchanger" + (k > 1 ? "s" : "") + " fed by loop " + i + "'s cold gas: " + st.th.toFixed(0) + " → " + st.cooled.toFixed(1) + " °C");
+    items.push("Regenerative exchangers → expander inlet " + st.t3.toFixed(1) + " °C → cold gas " + st.t4.toFixed(1) + " °C");
+    items.push(i < L - 1
+      ? "Cold gas goes to loop " + (i + 2) + "'s pre-cooler, then back through this loop's regenerative exchangers (returns at " + st.t1.toFixed(1) + " °C)"
+      : "Valve Control splits the output: " + fmtPct(share * 100) + "% to the Gas Cryogenic Plant (returns " + ret + " °C straight to the compressors), the rest through this loop's regenerative exchangers; the compressors see " + st.t1.toFixed(1) + " °C");
     for (const t of items) { const x = document.createElement("li"); x.textContent = t; ul.append(x); }
     li.append(ul); list.append(li);
   });
+  drawCalc(r.stages, g, n, m, k, F, Q, ret, share);
   const fmt = v => (v / 1e6).toFixed(2) + "M";
-  const note = document.createElement("li"); note.style.listStyle = "none"; note.className = "muted";
-  note.textContent = "Nominal power, all loops: compressors " + fmt(copies * L * 4 * G.pc) + " MF/s, expander refund " + fmt(copies * L * G.pe) + " MF/s.";
+  const note = document.createElement("li"); note.style.listStyle = "none";
+  note.className = "muted";
+  note.textContent = "Nominal power, all loops: compressors " + fmt(L * n * G.pc) + " MF/s, expander refund " + fmt(L * m * G.pe) + " MF/s.";
   list.append(note);
-  drawChain(r.res, ks, ret, "lc-diagram", "lc-detail");
 }
-for (const id of ["lc-gas", "lc-target", "lc-flow", "lc-kmax", "lc-ret"]) byId(id).addEventListener("input", renderCalc);
+for (const id of ["lc-gas", "lc-target", "lc-flow", "lc-kmax", "lc-ret", "lc-share"]) byId(id).addEventListener("input", renderCalc);
 // ---- Chained loops ----
 const WATER_EX = { N: 5, H: 5, He: 4 };
 const WATER_Q = 21.53, WATER_C = 4180;  // L/s limit per water exchanger side; wiki MF/(L·°C)
