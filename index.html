@@ -128,6 +128,10 @@ label.inline input { width:auto; min-height:0; margin:0; }
 .swatch { width:22px; height:22px; border-radius:50%; border:2px solid #0d1115; outline:1px solid var(--edge); cursor:pointer; padding:0; }
 .swatch:hover { outline-color:#fff; }
 .dz-side input[type=color] { width:100%; height:32px; padding:2px; background:var(--well); border:1px solid var(--edge); border-radius:6px; }
+.dz-detail { margin-top:12px; border:1px solid var(--edge); border-radius:8px; padding:12px; background:var(--well); overflow:auto; max-height:640px; }
+.dz-detail h3 { margin:0 0 4px; font-size:.95rem; }
+.dz-detail svg { display:block; min-width:640px; }
+.dz-detail text { fill:var(--text); font:12px system-ui,sans-serif; }
 .dz-side h3 { font-size:.95rem; margin:0 0 8px; }
 .dz-side label { margin-bottom:8px; }
 .dz-side ul { padding-left:18px; font-size:.8rem; }
@@ -203,6 +207,7 @@ label.inline input { width:auto; min-height:0; margin:0; }
         <ul id="dz-warn" class="muted"></ul>
       </div>
     </div>
+    <div id="dz-detail" class="dz-detail" hidden></div>
     <div id="dz-io" hidden>
       <p class="muted">Your whole design as text. <b>Export:</b> copy everything in the box and save it somewhere (a note or file). <b>Import:</b> paste a saved design over the box and press Load. Loading replaces what is on the canvas, and Undo brings it back.</p>
       <textarea id="dz-json" rows="6" spellcheck="false" aria-label="Design JSON"></textarea>
@@ -896,7 +901,7 @@ const DZ_TYPES = {
   sink:         { name: "Drain (fluid sink)", icon: "large-fluid-pipe-conversion", ports: [["in", "in", -52, 0, "L"]], p: {} },
   compressor:   { name: "Gas Compressor", icon: "gas-compressor", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"]], p: { gas: "N", count: 4 } },
   expander:     { name: "Turbo Expander", icon: "turbo-expander", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"]], p: { gas: "N", count: 1 } },
-  hx:           { name: "Boiler (heat exchanger)", icon: "boiler-heat-exchanger-mode", ports: [["inA", "in", -52, -22, "L"], ["outA", "out", 52, -22, "R"], ["inB", "in", 52, 22, "R"], ["outB", "out", -52, 22, "L"]], p: { count: 1, arr: "parallel" } },
+  hx:           { name: "Boiler (heat exchanger)", icon: "boiler-heat-exchanger-mode", ports: [["inA", "in", -52, -22, "L"], ["outA", "out", 52, -22, "R"], ["inB", "in", 52, 22, "R"], ["outB", "out", -52, 22, "L"]], p: { count: 1, series: 1 } },
   radiator:     { name: "Electric Radiator", icon: "electric-radiator", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"]], p: { count: 5 } },
   valve:        { name: "Valve Control", icon: "fluid-valve-control", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"], ["byp", "out", 0, 50, "B"]], p: { pct: 50 }, labels: { out: "straight", byp: "bypass" } },
   lvalve:       { name: "Large Valve Control", icon: "large-fluid-valve-control", ports: [["in", "in", -52, 0, "L"], ["out", "out", 52, 0, "R"], ["byp", "out", 0, 50, "B"]], p: { pct: 50 }, large: true, labels: { out: "straight", byp: "bypass" } },
@@ -913,7 +918,7 @@ const DZ_PARAMS = {
   plant: [["outT", "Coolant outlet (°C)", "num"]],
   compressor: [["gas", "Gas", "sel", [["N", "Nitrogen"], ["H", "Hydrogen"], ["He", "Helium"]]], ["count", "Machines in parallel", "num"]],
   expander: [["gas", "Gas", "sel", [["N", "Nitrogen"], ["H", "Hydrogen"], ["He", "Helium"]]], ["count", "Machines in parallel", "num"]],
-  hx: [["count", "Exchangers", "num"], ["arr", "Arrangement", "sel", [["parallel", "Parallel (flow split, a Valve Control per exchanger)"], ["series", "Series (all the flow through each one)"]]]],
+  hx: [["count", "Parallel branches (flow split by Valve Controls)", "num"], ["series", "Exchangers in series in each branch", "num"]],
   radiator: [["count", "Radiators in parallel", "num"]],
   valve: [["pct", "% to bypass output", "num"]], lvalve: [["pct", "% to bypass output", "num"]],
   overflow: [["max", "Max flow to main (L/s)", "num"]],
@@ -991,10 +996,10 @@ function dzSimCore(jacobi) {
       const A = merge(n.id, ["inA"], w), B = merge(n.id, ["inB"], w), k = Math.max(1, p.count);
       if (!connected(n.id, "inA") || !connected(n.id, "inB")) w.push("Both inputs need a pipe.");
       if (A.f > 1e-9 && B.f > 1e-9) {
-        const series = p.arr === "series", share = series ? 1 : k;  // series: every exchanger sees the full flow
-        const cA = cOfState(A), cB = cOfState(B), [oA, oB] = series ? exchange(A.f * cA, B.f * cB, U * k, A.T, B.T) : exchange(A.f / k * cA, B.f / k * cB, U, A.T, B.T);
-        if (A.f / share > maxFlow(cA) + 1e-6) w.push("Side A: " + (A.f / share).toFixed(1) + " L/s per exchanger exceeds its " + maxFlow(cA).toFixed(1) + " L/s limit" + (series ? " (series: each one takes the full flow; use parallel to split it)." : "."));
-        if (B.f / share > maxFlow(cB) + 1e-6) w.push("Side B: " + (B.f / share).toFixed(1) + " L/s per exchanger exceeds its " + maxFlow(cB).toFixed(1) + " L/s limit" + (series ? " (series: each one takes the full flow; use parallel to split it)." : "."));
+        const S = Math.max(1, p.series || 1), share = k;  // k parallel branches, S exchangers in series in each
+        const cA = cOfState(A), cB = cOfState(B), [oA, oB] = exchange(A.f / k * cA, B.f / k * cB, U * S, A.T, B.T);
+        if (A.f / share > maxFlow(cA) + 1e-6) w.push("Side A: " + (A.f / share).toFixed(1) + " L/s per branch exceeds its " + maxFlow(cA).toFixed(1) + " L/s limit. Add parallel branches.");
+        if (B.f / share > maxFlow(cB) + 1e-6) w.push("Side B: " + (B.f / share).toFixed(1) + " L/s per branch exceeds its " + maxFlow(cB).toFixed(1) + " L/s limit. Add parallel branches.");
         outs.outA = { f: A.f, T: oA, fluid: A.fluid, form: A.form }; outs.outB = { f: B.f, T: oB, fluid: B.fluid, form: B.form };
       } else { outs.outA = A; outs.outB = B; }
     } else if (t === "radiator") {
@@ -1132,6 +1137,57 @@ function dzPath(a, b, vias) {  // a, b = [x,y,side]; vias = optional waypoints t
 function svgE(tag, attrs, text) { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; }
 const fluidName = s => s.fluid === "W" ? "water" : s.fluid ? gasLoop[s.fluid]?.name.toLowerCase() + (s.form === "press" ? " (pressurized)" : " (plain)") : "—";
 function dzText(s) { return s.f > 1e-9 ? s.T.toFixed(1) + " °C · " + s.f.toFixed(1) + " L/s · " + fluidName(s) : "no flow"; }
+function dzDetail(n) {
+  const box = byId("dz-detail"); box.replaceChildren();
+  const unitIcon = { hx: "boiler-heat-exchanger-mode", compressor: "gas-compressor", expander: "turbo-expander", radiator: "electric-radiator" };
+  if (!n || !unitIcon[n.type]) { box.hidden = true; return; }
+  const P = Math.max(1, n.p.count || 1), S = n.type === "hx" ? Math.max(1, n.p.series || 1) : 1;
+  if (P * S <= 1) { box.hidden = true; return; }
+  box.hidden = false;
+  const two = n.type === "hx", rowH = 84, X0 = 210, SP = 104, xr = X0 + S * SP + 110, W = (two ? xr : X0 + S * SP) + 90, H = P * rowH + 78, XL = 80;
+  const svg = svgE("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Inside the " + DZ_TYPES[n.type].name + ": " + P + " parallel branches with " + S + " in series each" });
+  svg.setAttribute("width", W);
+  const defs = svgE("defs", {});
+  for (const [id, col] of [["da", "#ffab7d"], ["dc", "#78dbe1"]]) { const m = svgE("marker", { id, viewBox: "0 0 10 10", refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto" }); m.append(svgE("path", { d: "M0 0L10 5L0 10z", fill: col })); defs.append(m); }
+  svg.append(defs);
+  const line = (pts, col, arrow) => svg.append(svgE("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: col === "a" ? "#ffab7d" : "#78dbe1", "stroke-width": 3, "stroke-linejoin": "round", "marker-end": arrow ? "url(#d" + col + ")" : "none" }));
+  const txt = (x, y, t, a, st) => { const e = svgE("text", { x, y, "text-anchor": a || "middle" }, t); if (st) e.setAttribute("style", st); svg.append(e); };
+  const st = dzSim && dzSim.st, inFlow = port => st ? dz.edges.filter(e => e.to[0] === n.id && e.to[1] === port).reduce((a, e) => a + st[e.id].f, 0) : 0;
+  const fa = inFlow(two ? "inA" : "in"), fb = two ? inFlow("inB") : 0, y = i => 66 + i * rowH;
+  const pct = i => 100 / (P - i);
+  txt(XL, 18, two ? "Side A in" : "Flow in", "middle", "font-weight:700;fill:#ffab7d");
+  if (two) txt(xr, 18, "Side B in", "middle", "font-weight:700;fill:#78dbe1");
+  if (fa > 0) txt(XL, 34, fa.toFixed(1) + " L/s", "middle", "fill:#9fb0bf;font-size:11px");
+  if (two && fb > 0) txt(xr, 34, fb.toFixed(1) + " L/s", "middle", "fill:#9fb0bf;font-size:11px");
+  // main lines
+  if (P > 1) { line([[XL, 40], [XL, y(P - 1) - 6]], "a", false); if (two) line([[xr, 40], [xr, y(P - 1) - 6]], "c", false); }
+  for (let i = 0; i < P; i++) {
+    const yy = y(i), ya = two ? yy - 8 : yy;
+    // branch lines through the series units
+    line([[XL, ya], [X0 + S * SP - 6, ya]], "a", false);
+    line([[X0 + (S - 1) * SP + 36, ya], [X0 + S * SP + 30, ya]], "a", true);
+    if (two) { line([[xr, yy + 8], [X0 + 20, yy + 8]], "c", false); line([[X0 - 4, yy + 8], [X0 - 40, yy + 8]], "c", true); }
+    txt(X0 - 66, yy - 36, "Branch " + (i + 1) + " · " + (fa > 0 ? (fa / P).toFixed(2) + " L/s" : "1/" + P + " of the flow"), "start", "font-size:11px;fill:#9fb0bf");
+  }
+  for (let i = 0; i < P; i++) for (let j = 0; j < S; j++) {
+    const cx = X0 + j * SP + 10, cy = y(i);
+    svg.append(svgE("rect", { x: cx - 32, y: cy - 32, width: 64, height: 64, rx: 8, fill: "#1b232b", stroke: "#3b4752" }));
+    svg.append(svgE("image", { href: ICONS[unitIcon[n.type]], x: cx - 28, y: cy - 28, width: 56, height: 56, preserveAspectRatio: "xMidYMid meet" }));
+  }
+  if (P > 1) for (let i = 0; i < P; i++) {
+    const last = i === P - 1;
+    for (const [x, col, show] of [[XL, "#ffab7d", true], [xr, "#78dbe1", two]]) {
+      if (!show) continue;
+      const cy = y(i); svg.append(svgE("rect", { x: x - 26, y: cy - 22, width: 52, height: 44, rx: 6, fill: "#1b232b", stroke: col, "stroke-width": 1.3 }));
+      svg.append(svgE("image", { href: ICONS["fluid-valve-control"], x: x - 22, y: cy - 20, width: 44, height: 40, preserveAspectRatio: "xMidYMid meet", transform: "rotate(90 " + x + " " + cy + ")" }));
+      txt(x + (x === XL ? -34 : 34), cy + 4, fmtPct(pct(i)) + "%", x === XL ? "end" : "start", "font-weight:700;fill:" + col);
+    }
+  }
+  const h = document.createElement("h3"); h.textContent = "Inside: " + DZ_TYPES[n.type].name;
+  const p = document.createElement("p"); p.className = "muted"; p.style.fontSize = ".85rem";
+  p.textContent = P + " parallel branch" + (P > 1 ? "es" : "") + (S > 1 ? ", each with " + S + " exchangers in series" : "") + ". " + (P > 1 ? "Each Valve Control sends its set percent of the incoming fluid to the bypass output, which feeds that branch; the rest carries on to the next valve. Settings: " + Array.from({ length: P }, (_, i) => fmtPct(pct(i)) + "%").join(", ") + " (the last valve sends everything)." + (two ? " Use the same chain on both sides." : "") : "");
+  box.append(h, p, svg);
+}
 function dzValveText(k, short) {
   const v = []; for (let i = 1; i <= k; i++) v.push(Math.round(10000 / (k - i + 1)) / 100);
   if (short && v.length > 4) return v.slice(0, 2).join(" / ") + " … " + v.slice(-2).join(" / ");
@@ -1170,10 +1226,11 @@ function dzRender() {
     const T = DZ_TYPES[n.type], g = svgE("g", { "data-kind": "node", "data-node": n.id, transform: "translate(" + n.x + " " + n.y + ")", class: (dzSel && dzSel.node === n.id ? "sel " : "") + (info[n.id].fault ? "bad" : "") });
     g.append(svgE("rect", { class: "node-box", x: -50, y: -46, width: 100, height: 92, rx: 8 }));
     g.append(svgE("image", { href: ICONS[T.icon] || "", x: -40, y: -38, width: 80, height: 76, preserveAspectRatio: "xMidYMid meet" }));
-    const multi = n.p.count > 1, how = n.type === "hx" ? (n.p.arr === "series" ? "series" : "parallel") : "parallel";
+    const ser = n.type === "hx" ? Math.max(1, n.p.series || 1) : 1, multi = n.p.count > 1 || ser > 1;
+    const how = n.type === "hx" && ser > 1 ? (n.p.count > 1 ? n.p.count + " parallel × " + ser + " series" : ser + " in series") : "×" + n.p.count + " in parallel";
     g.append(svgE("text", { x: 0, y: multi ? -64 : -52, "text-anchor": "middle" }, T.name));
-    if (multi) g.append(svgE("text", { x: 0, y: -52, "text-anchor": "middle", style: "fill:#ffd88a;font-weight:600" }, "×" + n.p.count + " in " + how));
-    if (multi && n.type === "hx" && how === "parallel") { const vt = dzValveText(n.p.count, true); const t = svgE("text", { x: 0, y: 62, "text-anchor": "middle", style: "font-size:10px;fill:#9fb0bf" }, "valves " + vt + " %"); g.append(t); }
+    if (multi) g.append(svgE("text", { x: 0, y: -52, "text-anchor": "middle", style: "fill:#ffd88a;font-weight:600" }, how));
+    if (n.p.count > 1 && ["hx", "compressor", "expander", "radiator"].includes(n.type)) g.append(svgE("text", { x: 0, y: 62, "text-anchor": "middle", style: "font-size:10px;fill:#9fb0bf" }, "valves " + dzValveText(n.p.count, true) + " %"));
     if (n.type === "sink" || n.type === "plant" || n.type === "reservoir") { const s = info[n.id].inState; if (s) g.append(svgE("text", { x: 0, y: 64, "text-anchor": "middle", class: "pr" }, s.f > 0 ? (n.type === "reservoir" ? "returns " : "in ") + s.T.toFixed(1) + " °C" : "no flow")); }
     if (n.type === "plant" && info[n.id].heat) g.append(svgE("text", { x: 0, y: 78, "text-anchor": "middle", class: "pr" }, "takes " + (info[n.id].heat / 1e6).toFixed(2) + "M MF/s"));
     if (info[n.id].warn.length || info[n.id].fault) g.append(svgE("text", { x: 44, y: -34, class: "warnbadge", "text-anchor": "middle", style: "fill:#ffcf5c;font-size:14px" }, "⚠"));
@@ -1243,6 +1300,7 @@ function dzChanged(coalesce, restored) {
   dzSchedule(); dzProps(); dzSave(); dzStatus();
 }
 function dzProps() {
+  dzDetail(dzSel && dzSel.node ? dzNode(dzSel.node) : null);
   const box = byId("dz-props"), title = byId("dz-sel-title"), warn = byId("dz-warn");
   box.replaceChildren(); warn.replaceChildren();
   const addW = t => { const li = document.createElement("li"); li.textContent = t; warn.append(li); };
@@ -1251,20 +1309,13 @@ function dzProps() {
     for (const [key, label, kind, opts] of DZ_PARAMS[n.type] || []) {
       const l = document.createElement("label"); l.append(label); let inp;
       if (kind === "sel") { inp = document.createElement("select"); for (const [v, t] of opts) { const o = document.createElement("option"); o.value = v; o.textContent = t; inp.append(o); } inp.value = n.p[key]; inp.addEventListener("input", () => { n.p[key] = inp.value; dzChanged(); }); }
-      else { inp = document.createElement("input"); inp.type = "number"; inp.step = "any"; inp.value = n.p[key]; inp.addEventListener("input", () => { const v = inp.valueAsNumber; if (Number.isFinite(v)) { n.p[key] = key === "count" ? Math.max(1, Math.round(v)) : v; dzChanged(true); } }); }
+      else { inp = document.createElement("input"); inp.type = "number"; inp.step = "any"; inp.value = n.p[key]; inp.addEventListener("input", () => { const v = inp.valueAsNumber; if (Number.isFinite(v)) { n.p[key] = (key === "count" || key === "series") ? Math.max(1, Math.round(v)) : v; dzChanged(true); } }); }
       l.append(inp); box.append(l);
     }
-    if (n.type === "hx" && n.p.count > 1) {
-      const info = document.createElement("p"); info.className = "muted"; info.style.fontSize = ".8rem";
-      info.textContent = n.p.arr === "series"
-        ? "Series: the whole flow passes through each of the " + n.p.count + " exchangers one after another, so each must handle the full flow."
-        : "Parallel: split the flow with a chain of Valve Controls, one per exchanger, on each side (cold and pressurized). % to bypass of what reaches each valve: " + dzValveText(n.p.count, false) + " (the last one is 100%).";
-      box.append(info);
-    } else if (["compressor", "expander", "radiator"].includes(n.type) && n.p.count > 1) {
-      const info = document.createElement("p"); info.className = "muted"; info.style.fontSize = ".8rem";
-      info.textContent = "These machines are piped in parallel. Split the flow with a chain of Valve Controls, % to bypass: " + dzValveText(n.p.count, false) + ".";
-      box.append(info);
-    }
+    const hint = document.createElement("p"); hint.className = "muted"; hint.style.fontSize = ".8rem";
+    if (["hx", "compressor", "expander", "radiator"].includes(n.type) && (n.p.count > 1 || (n.p.series || 1) > 1)) hint.textContent = "The full arrangement, with each Valve Control and its setting, is drawn under the canvas.";
+    else if (["hx", "compressor", "expander", "radiator"].includes(n.type)) hint.textContent = "Raise the count to split the flow across parallel units; the arrangement is then drawn under the canvas.";
+    if (hint.textContent) box.append(hint);
     const del = document.createElement("button"); del.type = "button"; del.className = "sm"; del.textContent = "Delete machine"; del.addEventListener("click", () => dzDelete()); box.append(del);
     const i = dzSim.info[n.id]; if (i.fault) addW(i.fault); for (const w of i.warn) addW(w);
   } else if (dzSel && dzSel.edge) {
@@ -1372,9 +1423,13 @@ byId("dz-png-t").addEventListener("click", () => pngButton("#dz-svg", true, "sys
 byId("dz-export").addEventListener("click", () => { const io = byId("dz-io"); io.hidden = !io.hidden; byId("dz-json").value = JSON.stringify(dzData()); });
 byId("dz-import").addEventListener("click", () => { try { dzLoad(JSON.parse(byId("dz-json").value)); dzSetStyleButtons(); dzChanged(); byId("dz-msg").textContent = "Design loaded. " + byId("dz-msg").textContent; } catch { byId("dz-msg").textContent = "That is not a valid design."; } });
 function dzData() { return { v: 1, style: dz.style, nodes: dz.nodes, edges: dz.edges, next: dz.next }; }
+function dzMigrate(type, p) {
+  if (type === "hx") { if (p.arr === "series") { p.series = Math.max(1, p.count || 1); p.count = 1; } delete p.arr; p.series = Math.max(1, Math.round(p.series || 1)); }
+  return p;
+}
 function dzLoad(d) {
   if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error("bad");
-  const nodes = d.nodes.filter(n => DZ_TYPES[n.type] && Number.isFinite(n.x) && Number.isFinite(n.y)).map(n => ({ id: String(n.id), type: n.type, x: n.x, y: n.y, p: Object.assign({}, DZ_TYPES[n.type].p, n.p) }));
+  const nodes = d.nodes.filter(n => DZ_TYPES[n.type] && Number.isFinite(n.x) && Number.isFinite(n.y)).map(n => ({ id: String(n.id), type: n.type, x: n.x, y: n.y, p: dzMigrate(n.type, Object.assign({}, DZ_TYPES[n.type].p, n.p)) }));
   const ids = new Set(nodes.map(n => n.id));
   const edges = d.edges.filter(e => e && ids.has(e.from[0]) && ids.has(e.to[0])).map(e => { const o = { id: String(e.id), from: [e.from[0], e.from[1]], to: [e.to[0], e.to[1]], probe: !!e.probe }; const vs = Array.isArray(e.vias) ? e.vias : (Array.isArray(e.via) ? [e.via] : []); const ok = vs.filter(v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite)); if (ok.length) o.vias = ok; if (typeof e.color === "string" && /^#[0-9a-fA-F]{6}$/.test(e.color)) o.color = e.color; return o; });
   dz = { nodes, edges, next: Math.max(Number(d.next) || 1, nodes.length + edges.length + 1), style: d.style === "ortho" ? "ortho" : "curve" }; dzSel = null;
