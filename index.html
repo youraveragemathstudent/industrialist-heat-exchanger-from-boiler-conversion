@@ -177,7 +177,9 @@ label.inline input { width:auto; min-height:0; margin:0; }
     <h3>Layout</h3>
     <div class="legend"><span><i style="background:var(--hot)"></i>pressurized gas (hot to cold)</span><span><i style="background:var(--cold)"></i>cold exhaust and returns</span></div>
     <div class="btns"><button type="button" class="sm" id="ch-png">Save PNG</button> <button type="button" class="sm" id="ch-png-t">Save PNG (transparent)</button></div>
+    <p class="muted" style="margin:4px 0">Click any machine to see how its units are split in parallel, with each Valve Control and its setting.</p>
     <div class="scroll" id="ch-diagram"></div>
+    <div id="ch-detail" class="dz-detail" hidden></div>
     <ul id="ch-notes" class="muted"></ul>
   </section>
   <section class="panel designer" id="designer" aria-labelledby="designer-title">
@@ -352,7 +354,9 @@ label.inline input { width:auto; min-height:0; margin:0; }
         <h3 style="margin:0 0 6px">Layout</h3>
         <div class="legend"><span><i style="background:var(--hot)"></i>pressurized gas (hot to cold)</span><span><i style="background:var(--cold)"></i>cold exhaust and return</span></div>
         <div class="btns"><button type="button" class="sm" id="lp-png">Save PNG</button> <button type="button" class="sm" id="lp-png-t">Save PNG (transparent)</button></div>
+        <p class="muted" style="margin:4px 0">Click any machine to see its parallel split and Valve Control settings.</p>
         <div class="scroll" id="lp-diagram"></div>
+        <div id="lp-detail" class="dz-detail" hidden></div>
       </div>
     </div>
   </section>
@@ -629,19 +633,20 @@ function drawLoop(r, g, n, m, k, flow) {
   for (const [id, col] of [["ah", "#ffab7d"], ["ac", "#78dbe1"]]) { const mk = svgEl("marker", { id, viewBox: "0 0 10 10", refX: 8, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }); mk.append(svgEl("path", { d: "M0 0L10 5L0 10z", fill: col })); defs.append(mk); }
   svg.append(defs);
   const line = (pts, cold) => svg.append(svgEl("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: cold ? "#78dbe1" : "#ffab7d", "stroke-width": 3, "stroke-linejoin": "round", "marker-end": "url(#" + (cold ? "ac" : "ah") + ")" }));
-  const icon = (name, cx, y, size) => svg.append(svgEl("image", { href: ICONS[name], x: cx - size / 2, y: y - size / 2, width: size, height: size, preserveAspectRatio: "xMidYMid meet" }));
+  const icon = (name, cx, y, size, onclick) => { const im = svgEl("image", { href: ICONS[name], x: cx - size / 2, y: y - size / 2, width: size, height: size, preserveAspectRatio: "xMidYMid meet" }); if (onclick) { im.style.cursor = "pointer"; im.addEventListener("click", onclick); } svg.append(im); };
+  const inside = (type, P, fa, fb, label) => () => showInside("lp-detail", type, P, 1, fa, fb, label);
   const text = (x, y, s, cls) => { const t = svgEl("text", { x, y, "text-anchor": "middle" }, s); if (cls) t.setAttribute("class", cls); svg.append(t); };
   text(14, 22, names[g] + " loop · " + flow.toFixed(0) + " L/s pressurized, " + (10 * flow).toFixed(0) + " L/s plain", "dim"); svg.lastChild.setAttribute("text-anchor", "start");
-  icon("gas-compressor", colX(0), cy, 96); text(colX(0), 44, n + "× compressors"); text(colX(0), 62, "in " + T(r.t1) + " → out " + T(r.t2), "t");
-  icon("boiler-heat-exchanger-mode", colX(1), cy, 96); text(colX(1), 44, "Water cooler"); text(colX(1), 62, "→ " + T(r.th), "t");
-  icon("boiler-heat-exchanger-mode", colX(2), cy, 96); text(colX(2), 44, k + "× regen exchangers"); text(colX(2), 62, "→ " + T(r.t3), "t");
-  icon("turbo-expander", colX(3), cy, 96); text(colX(3), 44, m + "× turbo expander"); text(colX(3), 62, "out " + T(r.t4), "t");
+  icon("gas-compressor", colX(0), cy, 96, inside("compressor", n, 10 * flow, 0, "Gas Compressor")); text(colX(0), 44, n + "× compressors"); text(colX(0), 62, "in " + T(r.t1) + " → out " + T(r.t2), "t");
+  icon("boiler-heat-exchanger-mode", colX(1), cy, 96, inside("hx", 1, flow, 0, "Water cooler")); text(colX(1), 44, "Water cooler"); text(colX(1), 62, "→ " + T(r.th), "t");
+  icon("boiler-heat-exchanger-mode", colX(2), cy, 96, inside("hx", k, flow, 10 * flow, "Regenerative exchangers")); text(colX(2), 44, k + "× regen exchangers"); text(colX(2), 62, "→ " + T(r.t3), "t");
+  icon("turbo-expander", colX(3), cy, 96, inside("expander", m, flow, 0, "Turbo Expander")); text(colX(3), 44, m + "× turbo expander"); text(colX(3), 62, "out " + T(r.t4), "t");
   for (let c = 0; c < 3; c++) line([[colX(c) + 52, hy], [colX(c + 1) - 52, hy]], false);
   const xv = colX(3) + 70;
   line([[colX(3) + 52, cy + 14], [xv, cy + 14], [xv, 272], [colX(2) + 14, 272], [colX(2) + 14, cy + 52]], true);
   line([[colX(2) - 14, cy + 52], [colX(2) - 14, ly], [26, ly], [26, cy + 14], [colX(0) - 52, cy + 14]], true);
   text(colX(1), ly - 8, "cold gas back to the compressors: " + T(r.t5), "dim");
-  byId("lp-diagram").replaceChildren(svg);
+  byId("lp-diagram").replaceChildren(svg); byId("lp-detail").hidden = true;
 }
 function renderLoop() {
   const g = byId("lp-gas").value, G = gasLoop[g];
@@ -833,18 +838,19 @@ function drawChain(res, ks, ret) {
   }
   svg.append(defs);
   const line = (pts, cold) => svg.append(svgEl("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: cold ? "#78dbe1" : "#ffab7d", "stroke-width": 3, "stroke-linejoin": "round", "marker-end": "url(#" + (cold ? "ac" : "ah") + ")" }));
-  const icon = (name, cx, cy, size) => svg.append(svgEl("image", { href: ICONS[name], x: cx - size / 2, y: cy - size / 2, width: size, height: size, preserveAspectRatio: "xMidYMid meet" }));
+  const icon = (name, cx, cy, size, onclick) => { const im = svgEl("image", { href: ICONS[name], x: cx - size / 2, y: cy - size / 2, width: size, height: size, preserveAspectRatio: "xMidYMid meet" }); if (onclick) { im.style.cursor = "pointer"; im.addEventListener("click", onclick); } svg.append(im); };
   const text = (x, y, s, cls) => { const t = svgEl("text", { x, y, "text-anchor": "middle" }, s); if (cls) t.setAttribute("class", cls); svg.append(t); };
   const names = { N: "Nitrogen", H: "Hydrogen", He: "Helium" };
+  const inside = (type, P, fa, fb, label) => () => showInside("ch-detail", type, P, 1, fa, fb, label);
   const T = v => v.toFixed(1) + " °C";
   for (let j = 0; j < L; j++) {
     const r = res[j], top = j * RH + 10, cy = top + 112, g = r.g;
     text(colX(0) - 48, top + 10, "Loop " + (j + 1) + " · " + names[g], "dim"); svg.lastChild.setAttribute("text-anchor", "start");
     // compressors
-    icon("gas-compressor", colX(0), cy, 96); text(colX(0), top + 32, "4× compressors"); text(colX(0), top + 50, "in " + T(r.t1) + " → out " + T(r.t2), "t");
-    icon("boiler-heat-exchanger-mode", colX(1), cy, 96); text(colX(1), top + 32, WATER_EX[g] + "× water exchangers"); text(colX(1), top + 50, "→ " + T(r.th), "t");
-    if (j > 0) { icon("boiler-heat-exchanger-mode", colX(2), cy, 96); text(colX(2), top + 32, ks[j] + "× regen exchangers"); text(colX(2), top + 50, "→ " + T(r.t3), "t"); }
-    icon("turbo-expander", colX(3), cy, 96); text(colX(3), top + 32, "1× turbo expander"); text(colX(3), top + 50, "out " + T(r.t4), "t");
+    icon("gas-compressor", colX(0), cy, 96, inside("compressor", 4, 120, 0, "Gas Compressor")); text(colX(0), top + 32, "4× compressors"); text(colX(0), top + 50, "in " + T(r.t1) + " → out " + T(r.t2), "t");
+    icon("boiler-heat-exchanger-mode", colX(1), cy, 96, inside("hx", WATER_EX[g], 12, WATER_Q * WATER_EX[g], "Water exchangers")); text(colX(1), top + 32, WATER_EX[g] + "× water exchangers"); text(colX(1), top + 50, "→ " + T(r.th), "t");
+    if (j > 0) { icon("boiler-heat-exchanger-mode", colX(2), cy, 96, inside("hx", ks[j], 12, 120, "Regenerative exchangers")); text(colX(2), top + 32, ks[j] + "× regen exchangers"); text(colX(2), top + 50, "→ " + T(r.t3), "t"); }
+    icon("turbo-expander", colX(3), cy, 96, inside("expander", 1, 12, 0, "Turbo Expander")); text(colX(3), top + 32, "1× turbo expander"); text(colX(3), top + 50, "out " + T(r.t4), "t");
     // hot track
     const hy = cy - 14, hx = [[colX(0) + 52, colX(1) - 52], [colX(1) + 52, j > 0 ? colX(2) - 52 : colX(3) - 52]];
     for (const [a, b] of hx) line([[a, hy], [b, hy]], false);
@@ -864,7 +870,7 @@ function drawChain(res, ks, ret) {
       text(colX(2), top + 282, "gas back from the plant: " + T(ret), "dim");
     }
   }
-  const box = byId("ch-diagram"); box.replaceChildren(svg);
+  const box = byId("ch-diagram"); box.replaceChildren(svg); byId("ch-detail").hidden = true;
 }
 function renderChain() {
   const { gases, ks } = chainState, ret = byId("ch-ret").valueAsNumber;
@@ -1178,21 +1184,32 @@ const fluidName = s => s.fluid === "W" ? "water" : s.fluid ? gasLoop[s.fluid]?.n
 function dzText(s) { return s.f > 1e-9 ? s.T.toFixed(1) + " °C · " + s.f.toFixed(1) + " L/s · " + fluidName(s) : "no flow"; }
 function dzDetail(n) {
   const box = byId("dz-detail"); box.replaceChildren();
-  const unitIcon = { hx: "boiler-heat-exchanger-mode", compressor: "gas-compressor", expander: "turbo-expander", radiator: "electric-radiator" };
-  if (!n || !unitIcon[n.type]) { box.hidden = true; return; }
+  if (!n || !DZ_DETAIL_ICON[n.type]) { box.hidden = true; return; }
   const P = Math.max(1, n.p.count || 1), S = n.type === "hx" ? Math.max(1, n.p.series || 1) : 1;
   if (P * S <= 1) { box.hidden = true; return; }
   box.hidden = false;
-  const two = n.type === "hx", rowH = 84, X0 = 210, SP = 104, xr = X0 + S * SP + 110, W = (two ? xr : X0 + S * SP) + 90, H = P * rowH + 96, XL = 80;
-  const svg = svgE("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Inside the " + DZ_TYPES[n.type].name + ": " + P + " parallel branches with " + S + " in series each" });
+  const st = dzSim && dzSim.st, inFlow = port => st ? dz.edges.filter(e => e.to[0] === n.id && e.to[1] === port).reduce((a, e) => a + st[e.id].f, 0) : 0;
+  dzDetailDraw(box, n.type, P, S, inFlow(n.type === "hx" ? "inA" : "in"), n.type === "hx" ? inFlow("inB") : 0);
+}
+const DZ_DETAIL_ICON = { hx: "boiler-heat-exchanger-mode", compressor: "gas-compressor", expander: "turbo-expander", radiator: "electric-radiator" };
+const DZ_DETAIL_NAME = { hx: "Boiler (heat exchanger)", compressor: "Gas Compressor", expander: "Turbo Expander", radiator: "Electric Radiator" };
+function showInside(boxId, type, P, S, fa, fb, label) {
+  const box = byId(boxId); box.replaceChildren(); box.hidden = false;
+  if (P * S <= 1) { const h = document.createElement("h3"); h.textContent = "Inside: " + label; const p = document.createElement("p"); p.className = "muted"; p.textContent = "A single machine, so there is nothing to split and no Valve Control is needed."; box.append(h, p); }
+  else dzDetailDraw(box, type, P, S, fa, fb);
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+function dzDetailDraw(box, type, P, S, fa, fb) {
+  const unitIcon = DZ_DETAIL_ICON, n = { type };
+  const two = type === "hx", rowH = 84, X0 = 210, SP = 104, xr = X0 + S * SP + 110, W = (two ? xr : X0 + S * SP) + 90, H = P * rowH + 96, XL = 80;
+  const svg = svgE("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Inside the " + DZ_DETAIL_NAME[type] + ": " + P + " parallel branches with " + S + " in series each" });
   svg.setAttribute("width", W);
   const defs = svgE("defs", {});
   for (const [id, col] of [["da", "#ffab7d"], ["dc", "#78dbe1"]]) { const m = svgE("marker", { id, viewBox: "0 0 10 10", refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto" }); m.append(svgE("path", { d: "M0 0L10 5L0 10z", fill: col })); defs.append(m); }
   svg.append(defs);
   const line = (pts, col, arrow) => svg.append(svgE("polyline", { points: pts.map(p => p.join(",")).join(" "), fill: "none", stroke: col === "a" ? "#ffab7d" : "#78dbe1", "stroke-width": 3, "stroke-linejoin": "round", "marker-end": arrow ? "url(#d" + col + ")" : "none" }));
   const txt = (x, y, t, a, st) => { const e = svgE("text", { x, y, "text-anchor": a || "middle" }, t); if (st) e.setAttribute("style", st); svg.append(e); };
-  const st = dzSim && dzSim.st, inFlow = port => st ? dz.edges.filter(e => e.to[0] === n.id && e.to[1] === port).reduce((a, e) => a + st[e.id].f, 0) : 0;
-  const fa = inFlow(two ? "inA" : "in"), fb = two ? inFlow("inB") : 0, y = i => 90 + i * rowH;
+  const y = i => 90 + i * rowH;
   const pct = i => 100 / (P - i);
   txt(XL, 18, two ? "Side A in" : "Flow in", "middle", "font-weight:700;fill:#ffab7d");
   if (two) txt(xr, 18, "Side B in", "middle", "font-weight:700;fill:#78dbe1");
@@ -1216,7 +1233,7 @@ function dzDetail(n) {
   for (let i = 0; i < P; i++) for (let j = 0; j < S; j++) {
     const cx = X0 + j * SP + 10, cy = y(i);
     svg.append(svgE("rect", { x: cx - 32, y: cy - 32, width: 64, height: 64, rx: 8, fill: "#1b232b", stroke: "#3b4752" }));
-    svg.append(svgE("image", { href: ICONS[unitIcon[n.type]], x: cx - 28, y: cy - 28, width: 56, height: 56, preserveAspectRatio: "xMidYMid meet" }));
+    svg.append(svgE("image", { href: ICONS[unitIcon[type]], x: cx - 28, y: cy - 28, width: 56, height: 56, preserveAspectRatio: "xMidYMid meet" }));
   }
   if (P > 1) for (let i = 0; i < P; i++) {
     const last = i === P - 1;
@@ -1229,7 +1246,7 @@ function dzDetail(n) {
       txt(x + (x === XL ? 30 : -30), x === XL ? cy - 8 : cy + 24, "bypass", x === XL ? "start" : "end", "font-size:10px;fill:#9fb0bf");
     }
   }
-  const h = document.createElement("h3"); h.textContent = "Inside: " + DZ_TYPES[n.type].name;
+  const h = document.createElement("h3"); h.textContent = "Inside: " + DZ_DETAIL_NAME[type];
   const p = document.createElement("p"); p.className = "muted"; p.style.fontSize = ".85rem";
   p.textContent = P + " parallel branch" + (P > 1 ? "es" : "") + (S > 1 ? ", each with " + S + " exchangers in series" : "") + ". " + (P > 1 ? "Each Valve Control sends its set percent of the incoming fluid to the bypass output, which feeds that branch; the rest carries on to the next valve. Settings: " + Array.from({ length: P }, (_, i) => fmtPct(pct(i)) + "%").join(", ") + " (the last valve sends everything)." + (two ? " Use the same chain on both sides." : "") : "");
   box.append(h, p, svg);
