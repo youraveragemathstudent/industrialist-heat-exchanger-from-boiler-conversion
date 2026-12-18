@@ -17,6 +17,8 @@ main { width:min(100%,1500px); margin:auto; padding:26px clamp(14px,2.6vw,38px) 
 header { display:grid; grid-template-columns:1fr minmax(0,540px) 1fr; gap:16px; align-items:start; padding-bottom:22px; border-bottom:1px solid var(--edge); }
 .identity { padding-top:3px; }
 .version { display:inline-block; white-space:nowrap; font:700 .75rem ui-monospace,monospace; color:var(--cold); border:1px solid #3c6770; background:#14282d; border-radius:5px; padding:4px 7px; }
+a.version { text-decoration:none; }
+a.version:hover { border-color:var(--cold); }
 .version.ai { color:#d6b4ff; border-color:#5d4a7a; background:#221a2e; }
 h1 { font-size:clamp(1rem,2vw,1.45rem); line-height:1.2; letter-spacing:-.025em; margin:9px 0 0; }
 h2 { font-size:1.1rem; margin:0; }
@@ -138,7 +140,7 @@ label.inline input { width:auto; min-height:0; margin:0; }
 <body>
 <main>
   <header>
-    <div class="identity"><span class="version">v0.8</span> <span class="version ai" title="Model fitted and page built with help from Claude">AI-assisted</span><h1>Industrialist Heat Exchanger</h1></div>
+    <div class="identity"><span class="version">v0.8</span> <span class="version ai" title="Model fitted and page built with help from Claude">AI-assisted</span> <a class="version" href="https://github.com/youraveragemathstudent/industrialist-heat-exchanger-from-boiler-conversion" target="_blank" rel="noopener">GitHub</a><h1>Industrialist Heat Exchanger</h1></div>
     <section class="output-summary" aria-labelledby="results-title">
       <h2 id="results-title">Steady-state outlet temperatures</h2>
       <div class="outputs" aria-live="polite">
