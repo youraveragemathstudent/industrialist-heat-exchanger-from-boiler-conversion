@@ -936,6 +936,7 @@ function dzSimCore(jacobi) {
     else if (t === "plant") {
       const i = single();
       if (!connected(n.id, "in")) w.push("Coolant inlet is not connected.");
+      if (i.f > 120 + 1e-6) w.push("A Gas Cryogenic Plant handles at most 120 L/s; this one gets " + i.f.toFixed(1) + " L/s. Split the flow across more plants.");
       outs.out = { f: i.f, T: i.f > 0 ? p.outT : i.T, fluid: i.fluid, form: i.form };
       info[n.id] = Object.assign(info[n.id] || {}, { inState: i, heat: i.f > 0 ? i.f * cOfState(i) * (p.outT - i.T) : 0 });
     } else if (t === "reservoir") {
