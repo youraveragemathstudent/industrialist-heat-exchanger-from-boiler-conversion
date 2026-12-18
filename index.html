@@ -79,6 +79,7 @@ th:first-child { text-align:left; }
   .hardware { min-height:94px; }
   .panel { padding:14px; }
 }
+.note { border-left:3px solid #ffcf5c; background:#2a2414; border-radius:0 6px 6px 0; padding:8px 12px; font-size:.88rem; }
 .chain { margin-top:20px; margin-bottom:4px; }
 .chain-rows { display:grid; gap:8px; margin:12px 0; }
 .chain-row { display:grid; grid-template-columns:auto minmax(120px,170px) minmax(130px,190px); gap:10px; align-items:end; }
@@ -148,6 +149,7 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <span class="status muted">Each loop's cold exhaust cools the next loop's pressurized gas; the last loop feeds the Gas Cryogenic Plant</span>
     </div>
     <p class="muted">Pick a gas for each loop. Every loop is 4 compressors &rarr; water exchangers &rarr; regenerative exchanger bank &rarr; 1 turbo expander (12 L/s pressurized, 120 L/s plain). The warmed exhaust of each link goes back into the previous loop's compressors, and the plant returns gas at the temperature below.</p>
+    <p class="note"><b>Fill each loop with its gas before starting.</b> Every loop has to be pre-filled with the gas you chose for it, and the amount matters. Too much gas clogs the loop. Too little and the loop can't keep the flow going, so you won't get the temperatures shown here. These results assume each loop holds the right amount, which this page can't calculate yet.</p>
     <div id="ch-rows" class="chain-rows"></div>
     <div class="btns">
       <button type="button" class="sm" id="ch-add">Add loop</button>
@@ -176,6 +178,7 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <span class="status muted">Drag machines on, draw pipes from an output port to an input port, probe any pipe</span>
     </div>
     <p class="muted">Build any layout. The simulator settles every temperature and flow, loops included. Compressors set the flow (3 L/s pressurized each, drawing 30 L/s of plain gas), expanders turn 1 L/s pressurized into 10 L/s plain, and exchangers use the model above. Click a pipe in <b>Probe</b> mode to pin a reading to it; hover any pipe for its numbers. <b>Double-click a pipe</b> to add a draggable point to bend it (double-click the point to remove it). <b>Right-angle</b> pipes turn only at 90°, with each point as a corner. Undo and redo cover every edit (Ctrl+Z, Ctrl+Shift+Z). <b>Feedback loops</b>: <i>Steady state</i> iterates until nothing changes; <i>Transient</i> starts everything cold and lets you Play or Step it. Each step moves fluid one machine along (it shows how a loop develops, in order, not in seconds).</p>
+    <p class="note"><b>Fill each loop with its gas first.</b> The simulator assumes every loop is pre-filled with the right amount of its gas. Too much clogs the loop, and too little won't keep it running at the flows and temperatures shown.</p>
     <div class="dz-bar">
       <button type="button" class="sm" id="dz-undo" title="Undo (Ctrl+Z)" disabled>&larr; Undo</button>
       <button type="button" class="sm" id="dz-redo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>Redo &rarr;</button>
