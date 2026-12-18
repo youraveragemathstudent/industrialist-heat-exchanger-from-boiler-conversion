@@ -79,7 +79,7 @@ th:first-child { text-align:left; }
   .hardware { min-height:94px; }
   .panel { padding:14px; }
 }
-.chain { margin-top:16px; }
+.chain { margin-top:20px; margin-bottom:4px; }
 .chain-rows { display:grid; gap:8px; margin:12px 0; }
 .chain-row { display:grid; grid-template-columns:auto minmax(120px,170px) minmax(130px,190px); gap:10px; align-items:end; }
 .chain-row .idx { font:700 .85rem ui-monospace,monospace; color:var(--muted); padding-bottom:8px; }
@@ -108,6 +108,34 @@ button.sm:hover { border-color:var(--cold); }
       </div>
     </section>
   </header>
+  <section class="panel chain" id="chain" aria-labelledby="chain-title">
+    <div class="section-head">
+      <h2 id="chain-title">Chained loops</h2>
+      <span class="status muted">Each loop's cold exhaust cools the next loop's pressurized gas; the last loop feeds the Gas Cryogenic Plant</span>
+    </div>
+    <p class="muted">Pick a gas for each loop. Every loop is 4 compressors &rarr; water exchangers &rarr; regenerative exchanger bank &rarr; 1 turbo expander (12 L/s pressurized, 120 L/s plain). The warmed exhaust of each link goes back into the previous loop's compressors, and the plant returns gas at the temperature below.</p>
+    <div id="ch-rows" class="chain-rows"></div>
+    <div class="btns">
+      <button type="button" class="sm" id="ch-add">Add loop</button>
+      <button type="button" class="sm" id="ch-del">Remove last loop</button>
+      <button type="button" class="sm" data-preset="N.8,N.8,N">Nitrogen &times;3</button>
+      <button type="button" class="sm" data-preset="H.8,H.8,H.8,H">Hydrogen &times;4</button>
+      <button type="button" class="sm" data-preset="He.16,He.16,He.16,He.16,He.16,He">Helium &times;6</button>
+      <button type="button" class="sm" data-preset="N.16,H.16,He">N&#8322; &rarr; H&#8322; &rarr; He</button>
+      <button type="button" class="sm" id="ch-link">Copy link to these settings</button>
+    </div>
+    <div class="loop-grid"><label>Gas returning from the plant (&deg;C)<input id="ch-ret" type="number" step="any" value="18"></label></div>
+    <p id="ch-msg" class="status muted" aria-live="polite"></p>
+    <p id="ch-final"></p>
+    <div class="scroll"><table id="ch-table">
+      <thead><tr><th scope="col">Loop</th><th scope="col">Gas</th><th scope="col">Compressors</th><th scope="col">Water exchangers</th><th scope="col">Regen exchangers</th><th scope="col">Valve Control % (cold and pressurized sides)</th><th scope="col">Comp. in</th><th scope="col">Comp. out</th><th scope="col">After water</th><th scope="col">After regen</th><th scope="col">Expander out</th></tr></thead>
+      <tbody id="ch-body"></tbody>
+    </table></div>
+    <h3>Layout</h3>
+    <div class="legend"><span><i style="background:var(--hot)"></i>pressurized gas (hot to cold)</span><span><i style="background:var(--cold)"></i>cold exhaust and returns</span></div>
+    <div class="scroll" id="ch-diagram"></div>
+    <ul id="ch-notes" class="muted"></ul>
+  </section>
   <div class="layout">
     <section class="panel hardware" aria-labelledby="hardware-title">
       <h2 id="hardware-title">Loop calculator</h2>
@@ -225,34 +253,6 @@ button.sm:hover { border-color:var(--cold); }
       <tbody id="lp-rows"></tbody>
     </table>
     <p id="lp-power" class="muted"></p>
-  </section>
-  <section class="panel chain" id="chain" aria-labelledby="chain-title">
-    <div class="section-head">
-      <h2 id="chain-title">Chained loops</h2>
-      <span class="status muted">Each loop's cold exhaust cools the next loop's pressurized gas; the last loop feeds the Gas Cryogenic Plant</span>
-    </div>
-    <p class="muted">Pick a gas for each loop. Every loop is 4 compressors &rarr; water exchangers &rarr; regenerative exchanger bank &rarr; 1 turbo expander (12 L/s pressurized, 120 L/s plain). The warmed exhaust of each link goes back into the previous loop's compressors, and the plant returns gas at the temperature below.</p>
-    <div id="ch-rows" class="chain-rows"></div>
-    <div class="btns">
-      <button type="button" class="sm" id="ch-add">Add loop</button>
-      <button type="button" class="sm" id="ch-del">Remove last loop</button>
-      <button type="button" class="sm" data-preset="N.8,N.8,N">Nitrogen &times;3</button>
-      <button type="button" class="sm" data-preset="H.8,H.8,H.8,H">Hydrogen &times;4</button>
-      <button type="button" class="sm" data-preset="He.16,He.16,He.16,He.16,He.16,He">Helium &times;6</button>
-      <button type="button" class="sm" data-preset="N.16,H.16,He">N&#8322; &rarr; H&#8322; &rarr; He</button>
-      <button type="button" class="sm" id="ch-link">Copy link to these settings</button>
-    </div>
-    <div class="loop-grid"><label>Gas returning from the plant (&deg;C)<input id="ch-ret" type="number" step="any" value="18"></label></div>
-    <p id="ch-msg" class="status muted" aria-live="polite"></p>
-    <p id="ch-final"></p>
-    <div class="scroll"><table id="ch-table">
-      <thead><tr><th scope="col">Loop</th><th scope="col">Gas</th><th scope="col">Compressors</th><th scope="col">Water exchangers</th><th scope="col">Regen exchangers</th><th scope="col">Valve Control % (cold and pressurized sides)</th><th scope="col">Comp. in</th><th scope="col">Comp. out</th><th scope="col">After water</th><th scope="col">After regen</th><th scope="col">Expander out</th></tr></thead>
-      <tbody id="ch-body"></tbody>
-    </table></div>
-    <h3>Layout</h3>
-    <div class="legend"><span><i style="background:var(--hot)"></i>pressurized gas (hot to cold)</span><span><i style="background:var(--cold)"></i>cold exhaust and returns</span></div>
-    <div class="scroll" id="ch-diagram"></div>
-    <ul id="ch-notes" class="muted"></ul>
   </section>
 </main>
 <script>
