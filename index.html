@@ -231,6 +231,7 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <label>Turbo output per loop (L/s)<input id="lc-flow" type="number" step="any" min="1" value="120"></label>
       <label>Max regenerative exchangers per loop<input id="lc-kmax" type="number" min="1" step="1" value="4"></label>
       <label>Share of the last loop's turbo output sent to the plant (%)<input id="lc-share" type="number" step="any" min="1" max="100" value="50"></label>
+      <label>or: flow the plant needs (L/s), sets the share<input id="lc-plant" type="number" step="any" min="1" placeholder="leave empty to use the share" value=""></label>
       <label>Plant return temperature (&deg;C)<input id="lc-ret" type="number" step="any" value="18"></label>
     </div>
     <p id="lc-count" class="lc-count" aria-live="polite"></p>
@@ -670,8 +671,10 @@ function drawCalc(stages, g, n, m, k, F, Q, ret, share) {
 }
 function renderCalc() {
   const g = byId("lc-gas").value, G = gasLoop[g];
-  const target = byId("lc-target").valueAsNumber, Q = byId("lc-flow").valueAsNumber, kmax = byId("lc-kmax").valueAsNumber, ret = byId("lc-ret").valueAsNumber, share = Math.min(1, Math.max(0.01, (byId("lc-share").valueAsNumber || 100) / 100));
+  let target = byId("lc-target").valueAsNumber, Q = byId("lc-flow").valueAsNumber, kmax = byId("lc-kmax").valueAsNumber, ret = byId("lc-ret").valueAsNumber, share = Math.min(1, Math.max(0.01, (byId("lc-share").valueAsNumber || 100) / 100));
   const count = byId("lc-count"), msg = byId("lc-msg"), list = byId("lc-loops");
+  const pf = byId("lc-plant").valueAsNumber;
+  if (Number.isFinite(pf) && pf > 0 && Q > 0) { share = Math.min(1, Math.max(0.01, pf / Q)); byId("lc-share").value = fmtPct(share * 100); }
   count.textContent = ""; list.replaceChildren(); byId("lc-diagram").replaceChildren(); byId("lc-detail").hidden = true;
   if (![target, Q, kmax, ret].every(Number.isFinite) || Q <= 0 || kmax < 1) { msg.textContent = "Enter a target, a flow above 0, at least 1 exchanger and the plant return temperature."; return; }
   if (target <= G.floorOut) { msg.textContent = G.name + " can't be expanded below " + G.floorIn + " °C; pick a target above that."; return; }
@@ -699,6 +702,7 @@ function renderCalc() {
     ? "Cold gas to the plant: " + r.stages[L - 1].t4.toFixed(1) + " °C (target " + target + " °C). The last loop's " + Q + " L/s of turbo output splits: " + (Q * share).toFixed(Q % 1 ? 1 : 0) + " L/s to the plant, " + (Q * (1 - share)).toFixed(Q % 1 ? 1 : 0) + " L/s recirculating through its regenerative exchangers. The plant returns " + ret + " °C gas to its compressors."
     : "The coldest this can get within " + maxLoops + " loops and " + kmax + " exchangers per loop is " + pick.t.toFixed(1) + " °C. Raise the exchanger limit or the target.";
   if (r.note) msg.textContent += " " + r.note;
+  if (Number.isFinite(pf) && pf > Q) msg.textContent += " The plant needs more than one loop's turbo output (" + Q + " L/s), so only " + Q + " L/s reaches it; raise the turbo output or add parallel copies.";
   r.stages.forEach((st, i) => {
     const li = document.createElement("li"), ul = document.createElement("ul");
     li.textContent = i === L - 1 ? "Final loop" : "Pre-cooling loop for loop " + (i + 2);
@@ -721,7 +725,8 @@ function renderCalc() {
   note.textContent = "Nominal power, all loops: compressors " + fmt(L * n * G.pc) + " MF/s, expander refund " + fmt(L * m * G.pe) + " MF/s.";
   list.append(note);
 }
-for (const id of ["lc-gas", "lc-target", "lc-flow", "lc-kmax", "lc-ret", "lc-share"]) byId(id).addEventListener("input", renderCalc);
+for (const id of ["lc-gas", "lc-target", "lc-flow", "lc-kmax", "lc-ret", "lc-plant"]) byId(id).addEventListener("input", renderCalc);
+byId("lc-share").addEventListener("input", () => { byId("lc-plant").value = ""; renderCalc(); });
 // ---- Chained loops ----
 const WATER_EX = { N: 5, H: 5, He: 4 };
 const WATER_Q = 21.53, WATER_C = 4180;  // L/s limit per water exchanger side; wiki MF/(L·°C)
