@@ -175,11 +175,13 @@ label.inline input { width:auto; min-height:0; margin:0; }
       <h2 id="designer-title">System designer</h2>
       <span class="status muted">Drag machines on, draw pipes from an output port to an input port, probe any pipe</span>
     </div>
-    <p class="muted">Build any layout. The simulator settles every temperature and flow, loops included. Compressors set the flow (3 L/s pressurized each, drawing 30 L/s of plain gas), expanders turn 1 L/s pressurized into 10 L/s plain, and exchangers use the model above. Click a pipe in <b>Probe</b> mode to pin a reading to it; hover any pipe for its numbers. <b>Double-click a pipe</b> to add a draggable point to bend it (double-click the point to remove it). <b>Right-angle</b> pipes turn only at 90°, with each point as a corner. Undo and redo cover every edit (Ctrl+Z, Ctrl+Shift+Z).</p>
+    <p class="muted">Build any layout. The simulator settles every temperature and flow, loops included. Compressors set the flow (3 L/s pressurized each, drawing 30 L/s of plain gas), expanders turn 1 L/s pressurized into 10 L/s plain, and exchangers use the model above. Click a pipe in <b>Probe</b> mode to pin a reading to it; hover any pipe for its numbers. <b>Double-click a pipe</b> to add a draggable point to bend it (double-click the point to remove it). <b>Right-angle</b> pipes turn only at 90°, with each point as a corner. Undo and redo cover every edit (Ctrl+Z, Ctrl+Shift+Z). <b>Feedback loops</b>: <i>Steady state</i> iterates until nothing changes; <i>Transient</i> starts everything cold and lets you Play or Step it. Each step moves fluid one machine along (it shows how a loop develops, in order, not in seconds).</p>
     <div class="dz-bar">
       <button type="button" class="sm" id="dz-undo" title="Undo (Ctrl+Z)" disabled>&larr; Undo</button>
       <button type="button" class="sm" id="dz-redo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>Redo &rarr;</button>
       <span class="seg" role="group" aria-label="Pipe style"><span class="muted">Pipes:</span> <button type="button" class="sm" id="dz-style-curve" aria-pressed="true">Curved</button> <button type="button" class="sm" id="dz-style-ortho" aria-pressed="false" title="Every bend is 90°; each circle you add is a corner">Right-angle</button></span>
+      <span class="seg" role="group" aria-label="Solver"><span class="muted">Feedback loops:</span> <button type="button" class="sm" id="dz-solve-steady" aria-pressed="true" title="Iterate until nothing changes and show the settled result">Steady state</button> <button type="button" class="sm" id="dz-solve-trans" aria-pressed="false" title="Watch the loop develop one step at a time from a cold start">Transient</button></span>
+      <span class="seg" id="dz-trans-ctl" hidden><button type="button" class="sm" id="dz-play">▶ Play</button> <button type="button" class="sm" id="dz-step">Step</button> <button type="button" class="sm" id="dz-reset">Reset</button> <label class="inline">Speed <select id="dz-speed"><option value="2">slow</option><option value="8" selected>medium</option><option value="30">fast</option></select></label></span>
       <button type="button" class="sm" id="dz-mode-edit" aria-pressed="true">Edit</button>
       <button type="button" class="sm" id="dz-mode-probe" aria-pressed="false">Probe</button>
       <label class="inline"><input type="checkbox" id="dz-allprobes"> Show all probes</label>
@@ -899,7 +901,7 @@ function cOfState(s) {
   if (s.fluid === "mixed") return 100;
   return s.form === "press" ? gasLoop[s.fluid].cp : gasLoop[s.fluid].cg;
 }
-function dzSimulate() {
+function dzSimCore(jacobi) {
   const st = {}, info = {};
   for (const e of dz.edges) st[e.id] = { f: 0, T: 18, fluid: null, form: null };
   const inEdges = (id, port) => dz.edges.filter(e => e.to[0] === id && e.to[1] === port);
@@ -979,37 +981,46 @@ function dzSimulate() {
     }
     return { outs, w, fault };
   };
-  let it = 0, delta = 0;
-  for (; it < 4000; it++) {
-    delta = 0;
+  for (const n of dz.nodes) info[n.id] = { warn: [], fault: "" };
+  const step = () => {  // one pass over every machine; returns the biggest change in any pipe
+    let delta = 0; const pending = [];
     for (const n of dz.nodes) {
       const r = compute(n);
       info[n.id] = Object.assign(info[n.id] || {}, { warn: r.w, fault: r.fault });
       for (const port in r.outs) {
         const e = outEdge(n.id, port); if (!e) continue;
-        const s = r.outs[port], old = st[e.id];
-        let T = Math.max(-300, Math.min(3000, s.T));
+        const s = r.outs[port], old = st[e.id], T = Math.max(-300, Math.min(3000, s.T));
         delta = Math.max(delta, Math.abs(T - old.T), Math.abs(s.f - old.f));
-        st[e.id] = { f: s.f, T, fluid: s.fluid, form: s.form };
+        const ns = { f: s.f, T, fluid: s.fluid, form: s.form };
+        if (jacobi) pending.push([e.id, ns]); else st[e.id] = ns;
       }
     }
-    if (delta < 1e-9) break;
-  }
-  // pipe limits
-  const edgeWarn = {};
-  for (const e of dz.edges) {
-    const a = dzNode(e.from[0]), b = dzNode(e.to[0]);
-    const conv = (a && a.type === "conversion") || (b && b.type === "conversion"), large = (a && DZ_TYPES[a.type].large) || (b && DZ_TYPES[b.type].large), lim = conv ? 1200 : large ? 12000 : 120;
-    if (st[e.id].f > lim + 1e-6) edgeWarn[e.id] = st[e.id].f.toFixed(1) + " L/s exceeds the " + lim + " L/s " + (conv ? "pipe conversion" : large ? "large pipe" : "regular pipe") + " limit.";
-  }
-  // unconnected output ports that carry flow
-  for (const n of dz.nodes) for (const [pid, dir] of DZ_TYPES[n.type].ports) {
-    if (dir !== "out" || dz.edges.some(e => e.from[0] === n.id && e.from[1] === pid)) continue;
-    if (pid === "byp" || pid === "out2") continue;
-    if (n.type === "sink") continue;
-    info[n.id].warn.push("Output \"" + pid + "\" has no pipe.");
-  }
-  return { st, info, edgeWarn, settled: delta < 1e-6, it };
+    for (const [id, ns] of pending) st[id] = ns;
+    return delta;
+  };
+  const report = (it, delta) => {
+    const edgeWarn = {};
+    for (const e of dz.edges) {
+      const a = dzNode(e.from[0]), b = dzNode(e.to[0]);
+      const conv = (a && a.type === "conversion") || (b && b.type === "conversion"), large = (a && DZ_TYPES[a.type].large) || (b && DZ_TYPES[b.type].large), lim = conv ? 1200 : large ? 12000 : 120;
+      if (st[e.id].f > lim + 1e-6) edgeWarn[e.id] = st[e.id].f.toFixed(1) + " L/s exceeds the " + lim + " L/s " + (conv ? "pipe conversion" : large ? "large pipe" : "regular pipe") + " limit.";
+    }
+    const inf = {};
+    for (const n of dz.nodes) inf[n.id] = Object.assign({}, info[n.id], { warn: info[n.id].warn.slice() });
+    for (const n of dz.nodes) for (const [pid, dir] of DZ_TYPES[n.type].ports) {
+      if (dir !== "out" || dz.edges.some(e => e.from[0] === n.id && e.from[1] === pid)) continue;
+      if (pid === "byp" || pid === "out2" || n.type === "sink") continue;
+      inf[n.id].warn.push("Output \"" + pid + "\" has no pipe.");
+    }
+    const copy = {}; for (const id in st) copy[id] = st[id];
+    return { st: copy, info: inf, edgeWarn, settled: delta < 1e-6, it, delta };
+  };
+  return { step, report };
+}
+function dzSimulate() {
+  const c = dzSimCore(false); let it = 0, delta = 0;
+  for (; it < 4000; it++) { delta = c.step(); if (delta < 1e-9) break; }
+  return c.report(it, delta);
 }
 // ---- rendering ----
 const dzSvg = byId("dz-svg");
@@ -1149,11 +1160,40 @@ function dzStep(d) {
   const to = dzPos + d; if (to < 0 || to >= dzHist.length) return;
   dzPos = to; dzLoad(JSON.parse(dzHist[dzPos])); dzSetStyleButtons(); dzChanged(false, true); dzHistButtons();
 }
+let dzTrans = null, dzTimer = 0;
+function dzStatus() {
+  const s = dzSim, nw = dz.nodes.reduce((a, n) => a + s.info[n.id].warn.length + (s.info[n.id].fault ? 1 : 0), 0) + Object.keys(s.edgeWarn).length;
+  const warn = nw ? nw + " warning(s)." : "No warnings.";
+  byId("dz-msg").textContent = !dz.nodes.length ? "Add machines from the list on the left." :
+    dzTrans ? "Transient · step " + dzTrans.n + (dzTrans.n === 0 ? " (start: everything at 18 °C, nothing flowing). " : s.settled ? " · settled (nothing changes any more). " : " · biggest change this step " + s.delta.toFixed(2) + ". ") + warn :
+    (s.settled ? "Settled in " + s.it + " passes. " : "Not fully settled after " + s.it + " passes. ") + warn;
+}
+function dzStopTimer() { clearInterval(dzTimer); dzTimer = 0; byId("dz-play").textContent = "▶ Play"; }
+function dzTransReset() { dzStopTimer(); const core = dzSimCore(true); dzTrans = { core, n: 0 }; dzSim = core.report(0, Infinity); }
+function dzTransStep() {
+  if (!dzTrans) return;
+  const d = dzTrans.core.step(); dzTrans.n++; dzSim = dzTrans.core.report(dzTrans.n, d);
+  if (d < 1e-9) dzStopTimer();
+  dzSchedule(); dzProps(); dzStatus();
+}
+function dzPlay() {
+  if (dzTimer) { dzStopTimer(); return; }
+  if (dzSim.settled && dzTrans.n > 0) dzTransReset();
+  byId("dz-play").textContent = "⏸ Pause";
+  dzTimer = setInterval(dzTransStep, 1000 / Number(byId("dz-speed").value));
+}
+function dzSetSolver(mode) {
+  dzStopTimer(); dzTrans = null;
+  byId("dz-solve-steady").setAttribute("aria-pressed", mode === "steady"); byId("dz-solve-trans").setAttribute("aria-pressed", mode === "trans");
+  byId("dz-trans-ctl").hidden = mode !== "trans";
+  if (mode === "trans") dzTransReset();
+  else dzSim = dzSimulate();
+  dzSchedule(); dzProps(); dzStatus();
+}
 function dzChanged(coalesce, restored) {
   if (!restored) dzCommit(coalesce);
-  dzSim = dzSimulate(); dzSchedule(); dzProps(); dzSave();
-  const s = dzSim, nw = dz.nodes.reduce((a, n) => a + s.info[n.id].warn.length + (s.info[n.id].fault ? 1 : 0), 0) + Object.keys(s.edgeWarn).length;
-  byId("dz-msg").textContent = dz.nodes.length ? (s.settled ? "Settled in " + s.it + " passes. " : "Not fully settled after " + s.it + " passes. ") + (nw ? nw + " warning(s)." : "No warnings.") : "Add machines from the list on the left.";
+  if (dzTrans) dzTransReset(); else dzSim = dzSimulate();
+  dzSchedule(); dzProps(); dzSave(); dzStatus();
 }
 function dzProps() {
   const box = byId("dz-props"), title = byId("dz-sel-title"), warn = byId("dz-warn");
@@ -1249,6 +1289,12 @@ document.addEventListener("keydown", ev => {
   } if ((ev.key === "Delete" || ev.key === "Backspace") && dzSel && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { ev.preventDefault(); dzDelete(); } });
 function dzSetMode(m) { dzMode = m; byId("dz-mode-edit").setAttribute("aria-pressed", m === "edit"); byId("dz-mode-probe").setAttribute("aria-pressed", m === "probe"); }
 function dzSetStyleButtons() { byId("dz-style-curve").setAttribute("aria-pressed", dz.style !== "ortho"); byId("dz-style-ortho").setAttribute("aria-pressed", dz.style === "ortho"); }
+byId("dz-solve-steady").addEventListener("click", () => dzSetSolver("steady"));
+byId("dz-solve-trans").addEventListener("click", () => dzSetSolver("trans"));
+byId("dz-play").addEventListener("click", dzPlay);
+byId("dz-step").addEventListener("click", () => { dzStopTimer(); dzTransStep(); });
+byId("dz-reset").addEventListener("click", () => { dzTransReset(); dzSchedule(); dzProps(); dzStatus(); });
+byId("dz-speed").addEventListener("input", () => { if (dzTimer) { dzStopTimer(); dzPlay(); } });
 byId("dz-undo").addEventListener("click", () => dzStep(-1));
 byId("dz-redo").addEventListener("click", () => dzStep(1));
 for (const st of ["curve", "ortho"]) byId("dz-style-" + st).addEventListener("click", () => { if (dz.style !== st) { dz.style = st; dzSetStyleButtons(); dzChanged(); } });
