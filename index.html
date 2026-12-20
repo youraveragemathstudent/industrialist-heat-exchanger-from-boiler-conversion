@@ -939,8 +939,11 @@ function dzSimCore(jacobi) {
       if (!connected(n.id, "in")) w.push("Inlet is not connected.");
       else if (i.f > 0 && i.f < 30 * cnt - 1e-6) w.push("Inlet supplies " + i.f.toFixed(1) + " L/s but " + cnt + " compressor(s) draw " + 30 * cnt + " L/s.");
       if (i.fluid && i.fluid !== p.gas && i.f > 0) w.push("Inlet fluid does not match " + G.name.toLowerCase() + ".");
-      if (i.T >= G.cutoff) fault = "Compressor cutoff: inlet " + i.T.toFixed(0) + " °C is at or above " + G.cutoff + " °C.";
-      outs.out = { f: connected(n.id, "in") ? 3 * cnt : 0, T: G.a + G.b * (i.T - 18), fluid: p.gas, form: "press" };
+      // Compare within roundoff of the cutoff after inlet temperatures are averaged.
+      const tripped = i.T >= G.cutoff - 1e-10;
+      const outletTemp = tripped ? null : compressorOut(p.gas, i.T);
+      if (tripped) fault = "Compressor cutoff: inlet " + i.T.toFixed(2) + " °C is at or above " + G.cutoff + " °C.";
+      outs.out = { f: connected(n.id, "in") && outletTemp !== null ? 3 * cnt : 0, T: outletTemp ?? i.T, fluid: p.gas, form: "press" };
     } else if (t === "expander") {
       const cnt = Math.max(1, p.count), i = single();
       if (!connected(n.id, "in")) w.push("Inlet is not connected.");
